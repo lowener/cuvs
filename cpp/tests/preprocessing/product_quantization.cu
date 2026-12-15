@@ -88,6 +88,85 @@ void compare_vectors_l2(const raft::resources& res,
   }
 }
 
+/** Number of subspace codes, of a quantizer with subspaces, that are not the nearest center. */
+template <typename T>
+uint64_t count_codes_not_nearest(const raft::resources& res,
+                                 const cuvs::preprocessing::quantize::pq::quantizer<T>& quantizer,
+                                 raft::device_matrix_view<const T, int64_t> dataset,
+                                 raft::device_matrix_view<const uint8_t, int64_t> codes,
+                                 const uint32_t* vq_labels)
+{
+  const auto& config       = quantizer.params_quantizer;
+  const int64_t n_rows     = dataset.extent(0);
+  const uint32_t pq_bits   = config.pq_bits;
+  const uint32_t pq_dim    = config.pq_dim;
+  const uint32_t pq_len    = dataset.extent(1) / pq_dim;
+  const uint32_t n_centers = 1u << pq_bits;
+  auto pq_book             = quantizer.vpq_codebooks.const_manifest_view().pq_code_book;
+  auto vq_book             = quantizer.vpq_codebooks.const_manifest_view().vq_code_book;
+
+  auto n_not_nearest = raft::make_device_vector<uint32_t, int64_t>(res, n_rows);
+  raft::linalg::map_offset(res, n_not_nearest.view(), [=] __device__(int64_t i) {
+    uint32_t count = 0;
+    for (uint32_t j = 0; j < pq_dim; j++) {
+      const uint32_t bit   = j * pq_bits;
+      const uint32_t shift = bit % 8;
+      const uint8_t* bytes = &codes(i, bit / 8);
+      uint32_t packed      = bytes[0];
+      if (shift + pq_bits > 8) { packed |= uint32_t(bytes[1]) << 8; }
+      if (shift + pq_bits > 16) { packed |= uint32_t(bytes[2]) << 16; }
+      const uint32_t code = (packed >> shift) & (n_centers - 1);
+
+      auto x = [&](uint32_t k) {
+        double v = static_cast<double>(dataset(i, j * pq_len + k));
+        if (vq_labels != nullptr) {
+          v -= static_cast<double>(vq_book(vq_labels[i], j * pq_len + k));
+        }
+        return v;
+      };
+      double x_norm = 0;
+      for (uint32_t k = 0; k < pq_len; k++) {
+        x_norm += x(k) * x(k);
+      }
+      auto dist_and_norm = [&](uint32_t c, double& c_norm) {
+        double d = 0;
+        c_norm   = 0;
+        for (uint32_t k = 0; k < pq_len; k++) {
+          const double y = static_cast<double>(pq_book(j * n_centers + c, k));
+          d += (x(k) - y) * (x(k) - y);
+          c_norm += y * y;
+        }
+        return d;
+      };
+      double chosen_norm, best_norm = 0;
+      const double chosen = dist_and_norm(code, chosen_norm);
+      double best         = chosen;
+      for (uint32_t c = 0; c < n_centers; c++) {
+        double c_norm;
+        const double d = dist_and_norm(c, c_norm);
+        if (d < best) {
+          best      = d;
+          best_norm = c_norm;
+        }
+      }
+      // The encoders may compute the expanded form |x|^2 + |y|^2 - 2xy in float precision.
+      if (chosen - best > 1e-5 * (2 * x_norm + chosen_norm + best_norm)) { count++; }
+    }
+    return count;
+  });
+  auto h_not_nearest = raft::make_host_vector<uint32_t, int64_t>(n_rows);
+  raft::copy(h_not_nearest.data_handle(),
+             n_not_nearest.data_handle(),
+             n_rows,
+             raft::resource::get_cuda_stream(res));
+  raft::resource::sync_stream(res);
+  uint64_t total = 0;
+  for (int64_t i = 0; i < n_rows; i++) {
+    total += h_not_nearest(i);
+  }
+  return total;
+}
+
 template <typename T>
 class ProductQuantizationTest : public ::testing::TestWithParam<ProductQuantizationInputs<T>> {
  public:
@@ -156,6 +235,19 @@ class ProductQuantizationTest : public ::testing::TestWithParam<ProductQuantizat
                       vq_labels_view);
 
     compare_vectors_l2(handle, orig_data, rec_data.view(), compression_ratio, 0.04, false);
+  }
+
+  /** Checks that every subspace of every row is encoded with its nearest center. */
+  void check_nearest_centers(const cuvs::preprocessing::quantize::pq::quantizer<T>& quantizer,
+                             raft::device_matrix_view<const uint8_t, int64_t> codes,
+                             std::optional<raft::device_vector_view<uint32_t, int64_t>> vq_labels)
+  {
+    if (!quantizer.params_quantizer.use_subspaces) { return; }
+    const uint32_t* labels   = vq_labels ? vq_labels->data_handle() : nullptr;
+    const auto n_not_nearest = count_codes_not_nearest(
+      handle, quantizer, raft::make_const_mdspan(dataset_.view()), codes, labels);
+    ASSERT_EQ(n_not_nearest, 0u) << "codes that are not the nearest center, out of "
+                                 << uint64_t(n_samples_) * quantizer.params_quantizer.pq_dim;
   }
 
   void testProductQuantizationFromDataset()
@@ -238,6 +330,9 @@ class ProductQuantizationTest : public ::testing::TestWithParam<ProductQuantizat
       static_cast<double>(pq.params_quantizer.pq_dim * pq.params_quantizer.pq_bits);
 
     check_reconstruction(pq, d_quantized_output.view(), d_vq_labels_view, compression_ratio, 500);
+
+    // 3. Verify that every subspace is encoded with its nearest center
+    check_nearest_centers(pq, raft::make_const_mdspan(d_quantized_output.view()), d_vq_labels_view);
   }
 
  private:
@@ -454,6 +549,69 @@ const std::vector<ProductQuantizationInputs<T>> inputs = {
    true,
    true,
    false,
+   42ULL},
+
+  // Long subspaces and large codebooks, encoded with the fused 1-NN
+  {2000,
+   256,
+   5,
+   8,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   0,
+   false,
+   true,
+   false,
+   42ULL},
+  {3000,
+   512,
+   6,
+   8,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   10,
+   true,
+   true,
+   true,
+   42ULL},
+  {5000,
+   256,
+   10,
+   16,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   0,
+   false,
+   true,
+   false,
+   42ULL},
+  {5000,
+   352,
+   11,
+   11,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   4,
+   true,
+   true,
+   false,
+   42ULL},
+  // More than one batch: the full batches use the fused 1-NN, the last one the SIMT kernel
+  {140000,
+   64,
+   8,
+   4,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   0,
+   false,
+   true,
+   false,
+   42ULL},
+  {140000,
+   60,
+   9,
+   4,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   8,
+   true,
+   true,
+   true,
    42ULL},
 
   // Benchmark datasets
