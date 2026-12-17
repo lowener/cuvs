@@ -42,7 +42,7 @@ struct params {
 | Name | Type | Description |
 | --- | --- | --- |
 | `pq_bits` | `uint32_t` | The bit length of the vector element after compression by PQ.<br /><br />Possible value range: [4-16].<br /><br />Hint: the smaller the 'pq_bits', the smaller the index size and the faster the fit/transform time, but the lower the recall. |
-| `pq_dim` | `uint32_t` | The dimensionality of the vector after compression by PQ. When zero, dim / 4 is used as default.<br /><br />TODO: at the moment `dim` must be a multiple `pq_dim`. |
+| `pq_dim` | `uint32_t` | The dimensionality of the vector after compression by PQ. When zero, dim / 4 is used as default.<br /><br />Each of the `pq_dim` subspaces has `pq_len = ceil(dim / pq_dim)` components. When `pq_dim` does not divide `dim`, the vectors are zero-padded to `pq_dim * pq_len` components, without copying the dataset: training, `transform` and `inverse_transform` behave as if the data had that many zero columns appended, and `inverse_transform` outputs the original `dim` columns. |
 | `use_subspaces` | `bool` | Whether to use subspaces for product quantization (PQ). When true, one PQ codebook is used for each subspace. Otherwise, a single PQ codebook is used. |
 | `use_vq` | `bool` | Whether to use Vector Quantization (KMeans) before product quantization (PQ). When true, VQ is used and PQ is trained on the residuals. |
 | `vq_n_centers` | `uint32_t` | Vector Quantization (VQ) codebook size - number of "coarse cluster centers". When zero, an optimal value is selected using a heuristic. (sqrt(n_rows)) |

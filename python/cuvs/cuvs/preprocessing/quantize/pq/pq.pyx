@@ -54,7 +54,9 @@ cdef class QuantizerParams:
         specifies the bit length of the vector element after compression by PQ
         possible values: within [4, 16]
     pq_dim: int
-        specifies the dimensionality of the vector after compression by PQ
+        specifies the dimensionality of the vector after compression by PQ.
+        Need not divide the input dimension: the vectors are then zero-padded
+        to pq_dim * ceil(dim / pq_dim) components, without copying the data.
     use_subspaces: bool
         specifies whether to use subspaces for product quantization (PQ).
         When true, one PQ codebook is used for each subspace. Otherwise, a

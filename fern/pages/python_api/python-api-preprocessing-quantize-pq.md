@@ -83,7 +83,7 @@ Parameters for product quantization
 | Name | Type | Description |
 | --- | --- | --- |
 | `pq_bits` | `int` | specifies the bit length of the vector element after compression by PQ<br />possible values: within [4, 16] |
-| `pq_dim` | `int` | specifies the dimensionality of the vector after compression by PQ |
+| `pq_dim` | `int` | specifies the dimensionality of the vector after compression by PQ. Need not divide the input dimension: the vectors are then zero-padded to pq_dim * ceil(dim / pq_dim) components, without copying the data. |
 | `use_subspaces` | `bool` | specifies whether to use subspaces for product quantization (PQ). When true, one PQ codebook is used for each subspace. Otherwise, a single PQ codebook is used. |
 | `use_vq` | `bool` | specifies whether to use Vector Quantization (KMeans) before product quantization (PQ). |
 | `vq_n_centers` | `int` | specifies the number of centers for the vector quantizer. When zero, an optimal value is selected using a heuristic. When one, only product quantization is used. |

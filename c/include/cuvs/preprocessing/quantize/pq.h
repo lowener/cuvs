@@ -37,7 +37,9 @@ struct cuvsProductQuantizerParams {
    * The dimensionality of the vector after compression by PQ.
    * When zero, an optimal value is selected using a heuristic.
    *
-   * TODO: at the moment `dim` must be a multiple `pq_dim`.
+   * Each of the `pq_dim` subspaces has `pq_len = ceil(dim / pq_dim)` components. When `pq_dim`
+   * does not divide `dim`, the vectors are zero-padded to `pq_dim * pq_len` components, without
+   * copying the dataset.
    */
   uint32_t pq_dim;
   /**

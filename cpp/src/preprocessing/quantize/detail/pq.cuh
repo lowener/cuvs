@@ -200,6 +200,7 @@ __launch_bounds__(kBatchedKmeansBlockSize) RAFT_KERNEL
   const uint32_t index_mask = n_centers - 1;  // n_centers is a power of two
   const int64_t row_begin   = int64_t{blockIdx.y} * rows_per_block;
   const int64_t row_end     = std::min(n_rows, row_begin + rows_per_block);
+  const int64_t n_valid     = dim - int64_t{m} * PqLen;  // components past `dim` are zero padding
   for (int64_t base = row_begin + threadIdx.x; base < row_end; base += kRows * blockDim.x) {
     float x[kRows][PqLen];
     float x_norm[kRows];
@@ -211,7 +212,7 @@ __launch_bounds__(kBatchedKmeansBlockSize) RAFT_KERNEL
       x_norm[r]         = 0.0f;
 #pragma unroll
       for (int k = 0; k < PqLen; k++) {
-        x[r][k] = row < row_end ? static_cast<float>(x_ptr[k]) : 0.0f;
+        x[r][k] = row < row_end && k < n_valid ? static_cast<float>(x_ptr[k]) : 0.0f;
         x_norm[r] += x[r][k] * x[r][k];
       }
       key[r] =
@@ -356,8 +357,8 @@ __launch_bounds__(kBatchedKmeansBlockSize) RAFT_KERNEL
     const T* x_ptr = dataset + donor_rows[size_t{m} * n_centers + large] * dim + m * pq_len;
     for (uint32_t k = 0; k < pq_len; k++) {
       const float donor_center = c_ptr[large * pq_len + k];
-      c_ptr[small * pq_len + k] =
-        donor_center + centroid_offset * (static_cast<float>(x_ptr[k]) - donor_center);
+      const float x = int64_t{m} * pq_len + k < dim ? static_cast<float>(x_ptr[k]) : 0.0f;
+      c_ptr[small * pq_len + k] = donor_center + centroid_offset * (x - donor_center);
     }
     adjusted = true;
   }
@@ -486,7 +487,6 @@ auto train_pq_subspaces(
   const ix_t pq_bits      = params.pq_bits;
   const ix_t pq_n_centers = ix_t{1} << pq_bits;
   const ix_t pq_len       = raft::div_rounding_up_safe(dim, pq_dim);
-  RAFT_EXPECTS((dim % pq_dim) == 0, "Dimension must be divisible by pq_dim");
   const ix_t n_rows_train =
     std::min<ix_t>(n_rows, params.max_train_points_per_pq_code * pq_n_centers);
   RAFT_EXPECTS(
@@ -552,13 +552,18 @@ auto train_pq_subspaces(
   }
 
   for (ix_t m = 0; m < pq_dim; m++) {
-    raft::copy_matrix(sub_dataset.data_handle(),
-                      pq_len,
-                      trainset_ptr + m * pq_len,
-                      dim,
-                      pq_len,
-                      n_rows_train,
-                      raft::resource::get_cuda_stream(res));
+    // The components of the last subspace(s) past `dim` are zero padding.
+    const ix_t width = std::clamp<ix_t>(dim - m * pq_len, 0, pq_len);
+    if (width < pq_len) { raft::matrix::fill(res, sub_dataset.view(), MathT{0}); }
+    if (width > 0) {
+      raft::copy_matrix(sub_dataset.data_handle(),
+                        pq_len,
+                        trainset_ptr + m * pq_len,
+                        dim,
+                        width,
+                        n_rows_train,
+                        raft::resource::get_cuda_stream(res));
+    }
     auto pq_centers_subspace_view = raft::make_device_matrix_view<MathT, uint32_t, raft::row_major>(
       pq_centers.data_handle() + m * pq_n_centers * pq_len, pq_n_centers, pq_len);
     cuvs::neighbors::detail::train_pq_centers<MathT, ix_t>(
@@ -602,6 +607,11 @@ quantizer<MathT> build(
     params.kmeans_params);
   auto filled_params = params;
   fill_missing_params_heuristics(filled_params, n_rows, dim);
+  // pq_dim need not divide dim: the last subspace is zero-padded (see pq.hpp).
+  RAFT_EXPECTS(filled_params.pq_dim <= dim,
+               "pq_dim (%u) must not exceed the dimension (%zu)",
+               filled_params.pq_dim,
+               size_t(dim));
   auto vpq_params = to_vpq_params(filled_params);
   // The batched k-means default number of iterations does not apply to VQ.
   if (is_balanced_kmeans(params) && get_kmeans_n_iters(params) == 0) {
@@ -625,6 +635,17 @@ quantizer<MathT> build(
             std::move(empty_codes), {std::move(vq_code_book), std::move(pq_code_book)}}};
 }
 
+// Whether vectors of `dim` components fit the quantizer: pq_len = ceil(dim / pq_dim), and the VQ
+// centers, if any, are `dim` wide.
+template <typename T>
+bool has_quantizer_dim(const quantizer<T>& quant, int64_t dim)
+{
+  const auto books = quant.vpq_codebooks.const_manifest_view();
+  return raft::div_rounding_up_safe<int64_t>(dim, quant.params_quantizer.pq_dim) ==
+           books.pq_len() &&
+         (books.vq_code_book.empty() || books.dim() == dim);
+}
+
 template <typename T, typename QuantI, typename AccessorType>
 void transform(
   raft::resources const& res,
@@ -644,6 +665,8 @@ void transform(
                "Output matrix doesn't have the correct number of columns");
   RAFT_EXPECTS(quantizer.params_quantizer.pq_bits >= 4 && quantizer.params_quantizer.pq_bits <= 16,
                "PQ bits must be within [4, 16]");
+  RAFT_EXPECTS(has_quantizer_dim(quantizer, dataset.extent(1)),
+               "Dataset dimension is inconsistent with the quantizer's pq_dim and pq_len");
   // Encode dataset
   auto vq_centers     = quantizer.vpq_codebooks.const_manifest_view().vq_code_book;
   auto vq_labels_view = raft::make_device_vector_view<uint32_t, int64_t>(nullptr, 0);
@@ -684,22 +707,23 @@ __launch_bounds__(BlockSize) RAFT_KERNEL reconstruct_vectors_kernel(
   raft::device_matrix_view<const DataT, uint32_t, raft::row_major> vq_centers,
   std::optional<raft::device_vector_view<const uint32_t, int64_t>> vq_labels,
   const uint32_t pq_bits,
+  const uint32_t pq_dim,
   bool use_subspaces)
 {
   const uint32_t n_centers = 1 << pq_bits;
   using subwarp_align      = raft::Pow2<SubWarpSize>;
   const IdxT row_ix = subwarp_align::div(IdxT{threadIdx.x} + IdxT{BlockSize} * IdxT{blockIdx.x});
   if (row_ix >= dataset.extent(0)) { return; }
-  uint32_t lane_id      = subwarp_align::mod(raft::laneId());
-  const uint32_t pq_len = raft::div_rounding_up_unsafe(dataset.extent(1), pq_centers.extent(1));
+  uint32_t lane_id = subwarp_align::mod(raft::laneId());
 
   LabelT vq_label = 0;
   if (vq_labels.has_value()) { vq_label = vq_labels.value()(row_ix); }
   bitfield_view_t code_view{&codes(row_ix, 0), pq_bits};
-  for (uint32_t j = lane_id; j < pq_len; j += SubWarpSize) {
+  for (uint32_t j = lane_id; j < pq_dim; j += SubWarpSize) {
     const CodeT code = code_view[j];
     for (uint32_t k = 0; k < pq_centers.extent(1); k++) {
-      const auto col                    = j * pq_centers.extent(1) + k;
+      const auto col = j * pq_centers.extent(1) + k;
+      if (col >= dataset.extent(1)) { break; }  // the zero padding past dim is not output
       const uint32_t pq_subspace_offset = use_subspaces ? n_centers * j : 0;
       if (!vq_centers.empty()) {
         dataset(row_ix, col) = pq_centers(pq_subspace_offset + code, k) + vq_centers(vq_label, col);
@@ -757,7 +781,7 @@ auto reconstruct_vectors(
   }(pq_bits);
   dim3 blocks(raft::div_rounding_up_safe<IdxT>(n_rows, kBlockSize / threads_per_vec), 1, 1);
   kernel<<<blocks, threads, 0, stream.get()>>>(
-    codes, out_vectors, pq_centers, vq_centers, vq_labels, pq_bits, use_subspaces);
+    codes, out_vectors, pq_centers, vq_centers, vq_labels, pq_bits, pq_dim, use_subspaces);
   RAFT_CUDA_TRY(cudaPeekAtLastError());
 
   return codes;
@@ -784,6 +808,8 @@ void inverse_transform(
                "Codes matrix doesn't have the correct number of columns");
   RAFT_EXPECTS(quant.params_quantizer.pq_bits >= 4 && quant.params_quantizer.pq_bits <= 16,
                "PQ bits must be within [4, 16]");
+  RAFT_EXPECTS(has_quantizer_dim(quant, out.extent(1)),
+               "Output dimension is inconsistent with the quantizer's pq_dim and pq_len");
   reconstruct_vectors<T, T, idx_t, label_t>(res,
                                             quant.params_quantizer,
                                             codes,

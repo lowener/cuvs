@@ -179,7 +179,7 @@ class ProductQuantizationTest : public ::testing::TestWithParam<ProductQuantizat
                                                         1024);
     raft::resource::sync_stream(handle);
 
-    if ((n_samples_ < (1 << params_.pq_bits)) || (n_features_ % params_.pq_dim != 0)) {
+    if (n_samples_ < (1 << params_.pq_bits)) {
       EXPECT_THROW(build(handle, config_, raft::make_const_mdspan(dataset_host_.view())),
                    raft::logic_error);
       return;
@@ -459,6 +459,63 @@ TEST(ProductQuantizationTestF, BatchedKmeansMatchesLoop)
     EXPECT_LT(batched_mse, 1.025 * loop_mse)
       << "pq_dim " << c.pq_dim << ", pq_bits " << c.pq_bits << ", use_vq " << c.use_vq;
   }
+}
+
+// pq_dim need not divide dim: the last subspace is zero-padded, which must quantize exactly like
+// data with the zero columns appended.
+TEST(ProductQuantizationTestF, NonDivisibleDim)
+{
+  raft::resources handle;
+  constexpr int64_t kRows = 20000;
+  struct config {
+    int64_t dim;
+    uint32_t pq_dim;
+    uint32_t pq_bits;
+    bool use_subspaces;
+    bool batched;
+    bool use_vq;
+  };
+  for (auto c : {config{26, 4, 8, true, true, false},  // pq_len 7
+                 config{26, 4, 8, true, false, false},
+                 config{26, 4, 4, true, true, false},
+                 config{26, 4, 4, true, false, false},
+                 config{26, 4, 8, false, false, false},
+                 config{26, 4, 4, false, false, false},
+                 config{10, 6, 8, true, true, false},  // pq_len 2: the last subspace is all padding
+                 config{10, 6, 8, true, false, false},
+                 config{10, 6, 8, false, false, false},
+                 config{50, 8, 8, true, true, true}}) {  // pq_len 7 with VQ
+    const int64_t pq_len = raft::div_rounding_up_safe<int64_t>(c.dim, c.pq_dim);
+    auto dataset         = uniform_host_dataset(handle, kRows, c.dim);
+    auto padded          = raft::make_host_matrix<float, int64_t>(kRows, c.pq_dim * pq_len);
+    for (int64_t i = 0; i < kRows; i++) {
+      for (int64_t j = 0; j < padded.extent(1); j++) {
+        padded(i, j) = j < c.dim ? dataset(i, j) : 0.0f;
+      }
+    }
+    params ps;
+    ps.pq_bits            = c.pq_bits;
+    ps.pq_dim             = c.pq_dim;
+    ps.use_subspaces      = c.use_subspaces;
+    ps.use_batched_kmeans = c.batched;
+    ps.use_vq             = c.use_vq;
+    ps.vq_n_centers       = c.use_vq ? 8 : 0;
+    const double mse =
+      reconstruction_mse(handle, ps, raft::make_const_mdspan(dataset.view()), c.dim);
+    const double padded_mse =
+      reconstruction_mse(handle, ps, raft::make_const_mdspan(padded.view()), c.dim);
+    // k-means is not bit-reproducible; over 130 runs the batched k-means differed by up to 1.6%
+    // and the loop by up to 0.3%.
+    EXPECT_NEAR(mse, padded_mse, (c.batched ? 0.05 : 0.01) * padded_mse)
+      << "dim " << c.dim << ", pq_dim " << c.pq_dim << ", pq_bits " << c.pq_bits
+      << ", use_subspaces " << c.use_subspaces << ", batched " << c.batched << ", use_vq "
+      << c.use_vq;
+  }
+
+  params ps;
+  ps.pq_dim    = 27;  // more subspaces than dimensions
+  auto dataset = uniform_host_dataset(handle, kRows, 26);
+  EXPECT_THROW(build(handle, ps, raft::make_const_mdspan(dataset.view())), raft::logic_error);
 }
 
 // Define test cases with different parameters

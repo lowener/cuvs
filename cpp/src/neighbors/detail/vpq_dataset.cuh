@@ -261,6 +261,21 @@ auto train_pq(const raft::resources& res,
       },
       raft::make_const_mdspan(pq_trainset.view()));
   }
+  // Zero-pad the rows to `pq_dim * pq_len` components when pq_dim does not divide dim, so that
+  // they can be reinterpreted as `[n_rows_train * pq_dim, pq_len]`.
+  if (pq_dim * pq_len != dim) {
+    auto padded = raft::make_device_matrix<MathT, typename DatasetT::index_type>(
+      res, n_rows_train, pq_dim * pq_len);
+    raft::linalg::map_offset(
+      res,
+      padded.view(),
+      [src = pq_trainset.data_handle(), dim, row_len = pq_dim * pq_len] __device__(ix_t off) {
+        const ix_t i = off / row_len;
+        const ix_t j = off % row_len;
+        return j < dim ? src[i * dim + j] : MathT{0};
+      });
+    pq_trainset = std::move(padded);
+  }
 
   auto pq_centers =
     raft::make_device_matrix<MathT, uint32_t, raft::row_major>(res, pq_n_centers, pq_len);
@@ -302,6 +317,14 @@ __device__ auto compute_code(
   const uint32_t pq_len       = pq_centers.extent(1);
   float min_dist              = std::numeric_limits<float>::infinity();
   CodeT code                  = 0;
+  // Components past the dataset dimension are zero padding.
+  auto load_x = [&](uint32_t k) -> MathT {
+    const uint32_t jk = j * pq_len + k;
+    if (jk >= dataset.extent(1)) { return MathT{0}; }
+    auto x = data_mapping(dataset(i, jk));
+    if (!vq_centers.empty()) { x -= vq_centers(vq_label, jk); }
+    return x;
+  };
   // calculate the distance for each PQ cluster, find the minimum for each thread
   uint32_t l = lane_id;
   if (!pq_centers_smem.empty()) {
@@ -309,10 +332,7 @@ __device__ auto compute_code(
       // NB: the L2 quantifiers on residuals are always trained on L2 metric.
       float d = 0.0f;
       for (uint32_t k = 0; k < pq_len; k++) {
-        auto jk = j * pq_len + k;
-        auto x  = data_mapping(dataset(i, jk));
-        if (!vq_centers.empty()) { x -= vq_centers(vq_label, jk); }
-        auto t = x - pq_centers_smem(l, k);
+        auto t = load_x(k) - pq_centers_smem(l, k);
         d += t * t;
       }
       if (d < min_dist) {
@@ -326,10 +346,7 @@ __device__ auto compute_code(
     // NB: the L2 quantifiers on residuals are always trained on L2 metric.
     float d = 0.0f;
     for (uint32_t k = 0; k < pq_len; k++) {
-      auto jk = j * pq_len + k;
-      auto x  = data_mapping(dataset(i, jk));
-      if (!vq_centers.empty()) { x -= vq_centers(vq_label, jk); }
-      auto t = x - pq_centers(l, k);
+      auto t = load_x(k) - pq_centers(l, k);
       d += t * t;
     }
     if (d < min_dist) {
@@ -365,14 +382,13 @@ __launch_bounds__(BlockSize) RAFT_KERNEL process_and_fill_codes_kernel(
   raft::device_vector_view<const LabelT, IdxT, raft::row_major> vq_labels,
   const uint32_t rows_in_shared_memory,
   const uint32_t pq_bits,
+  const uint32_t pq_dim,
   const bool inline_vq_labels = false)
 {
   extern __shared__ __align__(256) MathT pq_centers_smem[];
   using subwarp_align = raft::Pow2<SubWarpSize>;
   const IdxT row_ix   = subwarp_align::div(IdxT{threadIdx.x} + IdxT{BlockSize} * IdxT{blockIdx.x});
   if (row_ix >= out_codes.extent(0)) { return; }
-
-  const uint32_t pq_dim = raft::div_rounding_up_unsafe(dataset.extent(1), pq_centers.extent(1));
 
   // Copy the pq_centers into shared memory for faster processing
   for (uint32_t i = threadIdx.x; i < rows_in_shared_memory * pq_centers.extent(1);
@@ -496,6 +512,7 @@ void process_and_fill_codes(
       raft::make_const_mdspan(labels_view),
       rows_in_shared_memory,
       pq_bits,
+      pq_dim,
       inline_vq_labels);
     RAFT_CUDA_TRY(cudaPeekAtLastError());
   };
@@ -708,16 +725,19 @@ __device__ auto compute_code_subspaces(
   const DataT* __restrict__ dataset_ptr = dataset.data_handle() + row_ix * dataset.extent(1);
   MathT min_dist                        = std::numeric_limits<MathT>::infinity();
   CodeT code                            = 0;
+  // Components past the dataset dimension are zero padding.
+  auto load_x = [&](uint32_t k) -> MathT {
+    const uint32_t jk = j * pq_len + k;
+    if (jk >= dataset.extent(1)) { return MathT{0}; }
+    auto x = data_mapping(dataset_ptr[jk]);
+    if (!vq_centers.empty()) { x -= vq_centers(vq_label, jk); }
+    return x;
+  };
 
   if (pq_len <= SubWarpSize) {
     // Each thread loads one dataset element and will share to others using shuffle
     MathT my_dataset_val = 0.0f;
-    if (lane_id < pq_len) {
-      auto jk = j * pq_len + lane_id;
-      auto x  = data_mapping(dataset_ptr[jk]);
-      if (!vq_centers.empty()) { x -= vq_centers(vq_label, jk); }
-      my_dataset_val = x;
-    }
+    if (lane_id < pq_len) { my_dataset_val = load_x(lane_id); }
 
     const uint32_t subwarp_idx = raft::Pow2<SubWarpSize>::div(raft::laneId());
     const uint32_t subwarp_mask =
@@ -732,23 +752,15 @@ __device__ auto compute_code_subspaces(
   } else if (use_shared_memory) {
     // Cooperatively load dataset into shared memory if pq_len > SubWarpSize
     for (uint32_t l = lane_id; l < pq_len; l += SubWarpSize) {
-      auto jk = j * pq_len + l;
-      auto x  = data_mapping(dataset_ptr[jk]);
-      if (!vq_centers.empty()) { x -= vq_centers(vq_label, jk); }
-      smem_dataset[l] = x;
+      smem_dataset[l] = load_x(l);
     }
     __syncwarp();
     auto get_data_value_smem = [&](uint32_t k) { return smem_dataset[k]; };
     process_all_centers<SubWarpSize, MathT, CodeT>(
       min_dist, code, centers_ptr, pq_len, get_data_value_smem, pq_book_size);
   } else {
-    auto get_data_value = [&](uint32_t k) {
-      auto x = data_mapping(dataset_ptr[j * pq_len + k]);
-      if (!vq_centers.empty()) { x -= vq_centers(vq_label, j * pq_len + k); }
-      return x;
-    };
     process_all_centers<SubWarpSize, MathT, CodeT>(
-      min_dist, code, centers_ptr, pq_len, get_data_value, pq_book_size);
+      min_dist, code, centers_ptr, pq_len, load_x, pq_book_size);
   }
 
   // Reduce among threads
@@ -787,7 +799,7 @@ __launch_bounds__(BlockSize) RAFT_KERNEL process_and_fill_codes_subspaces_kernel
 
   const uint32_t subwarp_id = subwarp_align::div(threadIdx.x);
   MathT* smem_dataset   = reinterpret_cast<MathT*>(smem_buffer) + subwarp_id * pq_centers.extent(1);
-  const uint32_t pq_dim = raft::div_rounding_up_unsafe(dataset.extent(1), pq_centers.extent(1));
+  const uint32_t pq_dim = pq_centers.extent(0) >> pq_bits;  // one codebook per subspace
 
   const uint32_t lane_id = subwarp_align::mod(threadIdx.x);
   const LabelT vq_label  = !vq_labels.empty() ? vq_labels(row_ix) : 0;
