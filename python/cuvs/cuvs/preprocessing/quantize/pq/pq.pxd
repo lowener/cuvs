@@ -1,5 +1,5 @@
 #
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026, NVIDIA CORPORATION.
+# SPDX-FileCopyrightText: Copyright (c) 2025-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 # cython: language_level=3
@@ -24,6 +24,7 @@ cdef extern from "cuvs/preprocessing/quantize/pq.h" nogil:
         cuvsKMeansType pq_kmeans_type
         uint32_t max_train_points_per_pq_code
         uint32_t max_train_points_per_vq_cluster
+        bool use_batched_kmeans
 
     ctypedef cuvsProductQuantizerParams* cuvsProductQuantizerParams_t
 

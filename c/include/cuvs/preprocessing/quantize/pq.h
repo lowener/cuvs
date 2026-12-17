@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2025-2026, NVIDIA CORPORATION.
+ * SPDX-FileCopyrightText: Copyright (c) 2025-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -57,7 +57,11 @@ struct cuvsProductQuantizerParams {
    * When one, only product quantization is used.
    */
   uint32_t vq_n_centers;
-  /** The number of iterations searching for kmeans centers (both VQ & PQ phases). */
+  /**
+   * The number of iterations searching for kmeans centers (both VQ & PQ phases); 25 from
+   * cuvsProductQuantizerParamsCreate. With balanced k-means, zero selects 25 iterations for the
+   * batched PQ k-means (see `use_batched_kmeans`) and 20 otherwise.
+   */
   uint32_t kmeans_n_iters;
   /**
    * The type of kmeans algorithm to use for PQ training.
@@ -74,6 +78,13 @@ struct cuvsProductQuantizerParams {
    * The max number of data points to use per VQ cluster.
    */
   uint32_t max_train_points_per_vq_cluster;
+  /**
+   * Whether to train the codebooks of all subspaces at once with one batched balanced k-means,
+   * instead of one k-means per subspace. Only applies when `use_subspaces` is true. Configurations
+   * the batched k-means does not support fall back to one k-means per subspace: regular k-means,
+   * `pq_bits > 8` or `pq_len > 16`.
+   */
+  bool use_batched_kmeans;
 };
 
 typedef struct cuvsProductQuantizerParams* cuvsProductQuantizerParams_t;

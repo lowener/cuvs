@@ -66,6 +66,7 @@ void* _build(cuvsResources_t res,
     params->pq_bits, params->pq_dim, params->use_subspaces, params->use_vq, params->vq_n_centers,
     params->kmeans_n_iters,  static_cast<cuvs::cluster::kmeans::kmeans_type>(params->pq_kmeans_type), params->max_train_points_per_pq_code,
      params->max_train_points_per_vq_cluster);
+  quantizer_params.use_batched_kmeans = params->use_batched_kmeans;
   cuvs::preprocessing::quantize::pq::quantizer<T>* ret = nullptr;
 
   if (cuvs::core::is_dlpack_device_compatible(dataset)) {
@@ -122,7 +123,8 @@ extern "C" cuvsError_t cuvsProductQuantizerParamsCreate(cuvsProductQuantizerPara
     *params = new cuvsProductQuantizerParams{
       .pq_bits = 8, .pq_dim = 0, .use_subspaces = true, .use_vq = false, .vq_n_centers = 0,
       .kmeans_n_iters = 25, .pq_kmeans_type = CUVS_KMEANS_TYPE_KMEANS_BALANCED,
-      .max_train_points_per_pq_code = 256, .max_train_points_per_vq_cluster = 1024}; });
+      .max_train_points_per_pq_code = 256, .max_train_points_per_vq_cluster = 1024,
+      .use_batched_kmeans = true}; });
 }
 
 extern "C" cuvsError_t cuvsProductQuantizerParamsDestroy(cuvsProductQuantizerParams_t params)
