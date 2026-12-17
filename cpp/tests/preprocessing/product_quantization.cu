@@ -364,6 +364,103 @@ TEST(ProductQuantizationTestF, MakeVpqDatasetFromPaddedView)
   EXPECT_NE(vpq.data_const_view().data_handle(), nullptr);
 }
 
+auto uniform_host_dataset(raft::resources const& handle, int64_t n_rows, int64_t dim)
+{
+  auto dataset = raft::make_device_matrix<float, int64_t>(handle, n_rows, dim);
+  raft::random::RngState rng(42ULL);
+  raft::random::uniform(handle, rng, dataset.data_handle(), dataset.size(), 0.0f, 1.0f);
+  auto host_dataset = raft::make_host_matrix<float, int64_t>(n_rows, dim);
+  raft::copy(host_dataset.data_handle(),
+             dataset.data_handle(),
+             dataset.size(),
+             raft::resource::get_cuda_stream(handle));
+  raft::resource::sync_stream(handle);
+  return host_dataset;
+}
+
+// Builds a quantizer from `dataset`, then returns the MSE of transform + inverse_transform over the
+// first `dim` columns. Checks that inverse_transform writes its whole output and nothing past it.
+double reconstruction_mse(raft::resources const& handle,
+                          const params& ps,
+                          raft::host_matrix_view<const float, int64_t> dataset,
+                          int64_t dim)
+{
+  auto stream         = raft::resource::get_cuda_stream(handle);
+  const int64_t n     = dataset.extent(0);
+  const int64_t width = dataset.extent(1);
+  auto d_dataset      = raft::make_device_matrix<float, int64_t>(handle, n, width);
+  raft::copy(d_dataset.data_handle(), dataset.data_handle(), dataset.size(), stream);
+  auto q = build(handle, ps, dataset);
+  auto codes =
+    raft::make_device_matrix<uint8_t, int64_t>(handle, n, get_quantized_dim(q.params_quantizer));
+  auto labels = raft::make_device_vector<uint32_t, int64_t>(handle, ps.use_vq ? n : 0);
+  std::optional<raft::device_vector_view<uint32_t, int64_t>> labels_out      = std::nullopt;
+  std::optional<raft::device_vector_view<const uint32_t, int64_t>> labels_in = std::nullopt;
+  if (ps.use_vq) {
+    labels_out = labels.view();
+    labels_in  = raft::make_const_mdspan(labels.view());
+  }
+  transform(handle, q, raft::make_const_mdspan(d_dataset.view()), codes.view(), labels_out);
+
+  constexpr int64_t kGuard  = 64;  // past the last row
+  constexpr float kSentinel = -12345.0f;
+  auto recon                = raft::make_device_vector<float, int64_t>(handle, n * width + kGuard);
+  raft::matrix::fill(handle, recon.view(), kSentinel);
+  inverse_transform(handle,
+                    q,
+                    raft::make_const_mdspan(codes.view()),
+                    raft::make_device_matrix_view<float, int64_t>(recon.data_handle(), n, width),
+                    labels_in);
+  std::vector<float> h_recon(recon.size());
+  raft::copy(h_recon.data(), recon.data_handle(), recon.size(), stream);
+  raft::resource::sync_stream(handle);
+  EXPECT_EQ(std::count(h_recon.begin(), h_recon.begin() + n * width, kSentinel), 0);
+  EXPECT_EQ(std::count(h_recon.begin() + n * width, h_recon.end(), kSentinel), kGuard);
+
+  double sse = 0.0;
+  for (int64_t i = 0; i < n; i++) {
+    for (int64_t j = 0; j < dim; j++) {
+      double d = dataset(i, j) - h_recon[i * width + j];
+      sse += d * d;
+    }
+  }
+  return sse / double(n * dim);
+}
+
+// The batched subspace k-means (default) must quantize as well as the per-subspace loop, with the
+// default number of iterations of each.
+TEST(ProductQuantizationTestF, BatchedKmeansMatchesLoop)
+{
+  raft::resources handle;
+  struct config {
+    int64_t n_rows;
+    int64_t dim;
+    uint32_t pq_dim;
+    uint32_t pq_bits;
+    bool use_vq;
+  };
+  for (auto c : {config{20000, 64, 16, 8, false},
+                 config{6000, 48, 16, 4, true},
+                 config{20000, 112, 16, 8, false},    // pq_len 7
+                 config{20000, 32, 32, 8, false}}) {  // pq_len 1: 1-D binary-search assign
+    auto dataset = uniform_host_dataset(handle, c.n_rows, c.dim);
+    params ps;
+    ps.pq_bits      = c.pq_bits;
+    ps.pq_dim       = c.pq_dim;
+    ps.use_vq       = c.use_vq;
+    ps.vq_n_centers = c.use_vq ? 8 : 0;
+    auto mse        = [&](bool batched) {
+      ps.use_batched_kmeans = batched;
+      return reconstruction_mse(handle, ps, raft::make_const_mdspan(dataset.view()), c.dim);
+    };
+    const double loop_mse    = mse(false);
+    const double batched_mse = mse(true);
+    // Float atomics make the batched k-means nondeterministic: up to +0.8% over 130 runs.
+    EXPECT_LT(batched_mse, 1.025 * loop_mse)
+      << "pq_dim " << c.pq_dim << ", pq_bits " << c.pq_bits << ", use_vq " << c.use_vq;
+  }
+}
+
 // Define test cases with different parameters
 template <typename T>
 const std::vector<ProductQuantizationInputs<T>> inputs = {

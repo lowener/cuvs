@@ -124,8 +124,19 @@ struct params {
    * The active variant type selects the algorithm; balanced k-means tends to be faster
    * for PQ training where cluster sizes are approximately equal.
    * Only L2Expanded metric is supported. The number of clusters is always set to 1 << pq_bits.
+   *
+   * With balanced k-means, `n_iters = 0` (the default) selects the number of iterations: 25 when
+   * the codebooks are trained with the batched k-means (see `use_batched_kmeans`), which gets a
+   * few more but much cheaper iterations to about match the quality, and 20 otherwise and for VQ.
    */
-  kmeans_params_variant kmeans_params = cuvs::cluster::kmeans::balanced_params{};
+  kmeans_params_variant kmeans_params = cuvs::cluster::kmeans::balanced_params{.n_iters = 0};
+  /**
+   * Whether to train the codebooks of all subspaces at once with one batched balanced k-means,
+   * instead of one k-means per subspace. Only applies when `use_subspaces` is true. Configurations
+   * the batched k-means does not support fall back to one k-means per subspace: regular k-means,
+   * `balanced_donor_selection::Random`, packed binary data, `pq_bits > 8` or `pq_len > 16`.
+   */
+  bool use_batched_kmeans = true;
   /**
    * The max number of data points to use per PQ code during PQ codebook training. Using more data
    * points per PQ code may increase the quality of PQ codebook but may also increase the build
