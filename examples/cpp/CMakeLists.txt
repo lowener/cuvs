@@ -56,6 +56,8 @@ add_executable(VAMANA_EXAMPLE src/vamana_example.cu)
 add_executable(SCANN_EXAMPLE src/scann_example.cu)
 add_executable(SCANN_TWO_LEVEL_EXAMPLE src/scann_two_level_example.cu)
 add_executable(PQ_TRAIN_BENCH src/pq_train_bench.cu)
+add_executable(PQ_ALGOS_BENCH src/pq_algos_bench.cu)
+add_library(nvtx_range_timer SHARED src/nvtx_range_timer.cu)
 
 # `$<TARGET_NAME_IF_EXISTS:conda_env>` is a generator expression that ensures that targets are
 # installed in a conda environment, if one exists
@@ -92,6 +94,8 @@ target_link_libraries(VAMANA_EXAMPLE PRIVATE cuvs::cuvs $<TARGET_NAME_IF_EXISTS:
 target_link_libraries(SCANN_EXAMPLE PRIVATE cuvs::cuvs $<TARGET_NAME_IF_EXISTS:conda_env>)
 target_link_libraries(SCANN_TWO_LEVEL_EXAMPLE PRIVATE cuvs::cuvs $<TARGET_NAME_IF_EXISTS:conda_env>)
 target_link_libraries(PQ_TRAIN_BENCH PRIVATE cuvs::cuvs $<TARGET_NAME_IF_EXISTS:conda_env>)
+target_link_libraries(PQ_ALGOS_BENCH PRIVATE cuvs::cuvs $<TARGET_NAME_IF_EXISTS:conda_env> dl)
+target_link_libraries(nvtx_range_timer PRIVATE $<TARGET_NAME_IF_EXISTS:conda_env>)
 
 install(
   TARGETS BRUTE_FORCE_EXAMPLE
