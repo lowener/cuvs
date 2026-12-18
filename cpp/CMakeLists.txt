@@ -1241,6 +1241,22 @@ if(NOT BUILD_CPU_ONLY)
       "${cutile_fused_1nn_tiles}" @ONLY
     )
     list(APPEND cutile_fused_1nn_files "${cutile_fused_1nn_tiles}")
+
+    set(pq_encode_cutile_dir "${CMAKE_CURRENT_SOURCE_DIR}/src/neighbors/detail/pq_encode/cutile")
+    generate_cutile_kernels(
+      cutile_pq_encode_files
+      KERNEL_DIR "${pq_encode_cutile_dir}"
+      KERNEL_BASENAME "pq_encode"
+      KERNEL_PYTHON "pq_encode_kernel.py"
+      EXPORT_SCRIPT "export_pq_encode.py"
+      OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated_kernels/neighbors/pq_encode/cutile"
+      MATRIX_JSON_FILE "${pq_encode_cutile_dir}/pq_encode_cutile_matrix.json"
+                       PYTHON "${cutile_python}" BIN2C "${cutile_bin2c}"
+      FRAGMENT_TAG_FORMAT_CUBIN
+        "cuvs::neighbors::detail::fragment_tag_pq_encode_cubin<cuvs::neighbors::detail::pq_encode_@precision@, @code_ctype@, @tile_k@, @k_loop_bool@, cuvs::detail::jit_lto::@arch_tag@>"
+      FRAGMENT_TAG_HEADER_FILES "<cuvs/detail/jit_lto/pq_encode/pq_encode_fragments.hpp>"
+                                "<cuvs/detail/jit_lto/cutile_arch_tags.hpp>"
+    )
   endif()
   # Note that this matrix contains an `arch_includes` placeholder, since we don't currently have a
   # way to do an item-wise transform on a list after computing the matrix product and before
@@ -1577,7 +1593,10 @@ if(NOT BUILD_CPU_ONLY)
     target_sources(
       cuvs_objs
       PRIVATE ${cutile_fused_1nn_files}
-              src/distance/detail/fused_distance_nn/cutile/fused_1nn_tile.cu ${cutile_smoke_files}
+              src/distance/detail/fused_distance_nn/cutile/fused_1nn_tile.cu
+              ${cutile_smoke_files}
+              ${cutile_pq_encode_files}
+              src/neighbors/detail/pq_encode/cutile/pq_encode_tile.cu
     )
   endif()
 

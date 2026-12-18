@@ -131,6 +131,12 @@ function(_cutile_make_python_args output_var)
   if(DEFINED num_ctas AND NOT "${num_ctas}" STREQUAL "")
     list(APPEND _python_args --num-ctas "${num_ctas}")
   endif()
+  # Kernel-specific arguments, configured with the variables of the matrix entry.
+  if(DEFINED export_args AND NOT "${export_args}" STREQUAL "")
+    string(CONFIGURE "${export_args}" _export_args @ONLY)
+    separate_arguments(_export_args UNIX_COMMAND "${_export_args}")
+    list(APPEND _python_args ${_export_args})
+  endif()
   set(${output_var}
       "${_python_args}"
       PARENT_SCOPE

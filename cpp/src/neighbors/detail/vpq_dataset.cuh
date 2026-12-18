@@ -8,9 +8,12 @@
 #include <cuvs/preprocessing/quantize/pq.hpp>
 
 #include "../../cluster/kmeans_balanced.cuh"
-#include "../../distance/top_1_nn.cuh"
 #include "../../preprocessing/quantize/detail/pq_codepacking.cuh"  // pq_bits-bitfield
 #include "ann_utils.cuh"                                           // utils::mapping etc
+#include <cuvs/detail/jit_lto/cutile_compat.hpp>                   // CUVS_CUTILE_ENABLED
+#if CUVS_CUTILE_ENABLED
+#include "pq_encode/cutile/pq_encode_tile.hpp"
+#endif
 
 #include <cuvs/cluster/kmeans.hpp>
 
@@ -21,10 +24,8 @@
 #include <raft/core/resource/cuda_stream.hpp>
 #include <raft/core/resource/cuda_stream_pool.hpp>
 #include <raft/core/resource/device_memory_resource.hpp>
-#include <raft/core/resource/device_properties.hpp>
 #include <raft/core/resources.hpp>
 #include <raft/linalg/map.cuh>
-#include <raft/linalg/norm.cuh>
 #include <raft/stats/mean.cuh>
 #include <raft/util/cudart_utils.hpp>
 #include <raft/util/integer_utils.hpp>
@@ -33,6 +34,8 @@
 #include <raft/util/warp_primitives.cuh>
 
 #include <rmm/device_uvector.hpp>
+
+#include <optional>
 
 // A temporary stub till https://github.com/NVIDIA/raft/pull/2077 is re-merged
 namespace cuvs::util {
@@ -811,156 +814,6 @@ __launch_bounds__(BlockSize) RAFT_KERNEL process_and_fill_codes_subspaces_kernel
   }
 }
 
-/** Subspace j of the dataset minus the VQ centers, as a dense [n_rows, pq_len] matrix, and its
- * squared norms. */
-template <typename DataT, typename IdxT, typename LabelT>
-RAFT_KERNEL gather_subspace_kernel(
-  raft::device_matrix_view<float, IdxT, raft::row_major> subspace,
-  raft::device_vector_view<float, IdxT, raft::row_major> norms,
-  raft::device_matrix_view<const DataT, IdxT, raft::row_major> dataset,
-  raft::device_matrix_view<const float, uint32_t, raft::row_major> vq_centers,
-  raft::device_vector_view<const LabelT, IdxT, raft::row_major> vq_labels,
-  uint32_t j)
-{
-  const IdxT row = IdxT{blockIdx.x} * IdxT{blockDim.x} + IdxT{threadIdx.x};
-  if (row >= subspace.extent(0)) { return; }
-  auto data_mapping     = cuvs::spatial::knn::detail::utils::mapping<float>{};
-  const uint32_t pq_len = subspace.extent(1);
-  const LabelT vq_label = !vq_labels.empty() ? vq_labels(row) : 0;
-  float norm            = 0.0f;
-  for (uint32_t k = 0; k < pq_len; k++) {
-    const uint32_t col = j * pq_len + k;
-    float x            = data_mapping(dataset(row, col));
-    if (!vq_centers.empty()) { x -= vq_centers(vq_label, col); }
-    subspace(row, k) = x;
-    norm += x * x;
-  }
-  norms(row) = norm;
-}
-
-/** Writes the nearest center of every row as the code of subspace j. */
-template <typename IdxT>
-RAFT_KERNEL pack_subspace_codes_kernel(
-  raft::device_matrix_view<uint8_t, IdxT, raft::row_major> codes,
-  raft::device_vector_view<const raft::KeyValuePair<int, float>, IdxT> nearest,
-  uint32_t pq_bits,
-  uint32_t j)
-{
-  const IdxT row = IdxT{blockIdx.x} * IdxT{blockDim.x} + IdxT{threadIdx.x};
-  if (row >= codes.extent(0)) { return; }
-  cuvs::preprocessing::quantize::pq::detail::bitfield_view_t code_view{&codes(row, 0), pq_bits};
-  // The 16-bit write always touches two bytes, which for short codes may belong to the next row.
-  if (pq_bits <= 8) {
-    code_view[j] = static_cast<uint8_t>(nearest(row).key);
-  } else {
-    code_view[j] = static_cast<uint16_t>(nearest(row).key);
-  }
-}
-
-/**
- * Whether `process_and_fill_codes_subspaces` encodes a batch of n_rows with the fused 1-NN of
- * cuvs::distance rather than with `process_and_fill_codes_subspaces_kernel`.
- *
- * The SIMT kernel costs about pq_len * 2^pq_bits per row and subspace, and vectorizes well on short
- * subspaces. The fused 1-NN costs about the same for any codebook of up to 256 centers, plus a few
- * launches and allocations per subspace, which take over for small batches.
- */
-inline bool use_fused_1nn_encoding(const raft::resources& res,
-                                   int64_t n_rows,
-                                   uint32_t pq_len,
-                                   uint32_t pq_bits)
-{
-  if (pq_bits < 5 || raft::resource::get_device_properties(res).major < 8) { return false; }
-  if (pq_len >= 32) { return true; }
-  constexpr int64_t kMinRowsForShortSubspaces = 131072;
-  return pq_len >= 15 && (pq_bits >= 10 || (pq_bits >= 8 && n_rows >= kMinRowsForShortSubspaces));
-}
-
-/**
- * Encodes the dataset with the fused 1-NN of cuvs::distance (the CUTLASS backend, 3xTF32 on
- * sm_80+), one subspace at a time: the subspace is gathered into a dense matrix, matched against
- * its codebook, and the nearest centers are written into the codes.
- *
- * @param pq_center_norms squared norms of the rows of pq_centers
- */
-template <typename DataT, typename IdxT, typename LabelT>
-void encode_subspaces_fused_1nn(
-  const raft::resources& res,
-  raft::device_matrix_view<const DataT, IdxT, raft::row_major> dataset,
-  raft::device_matrix_view<const float, uint32_t, raft::row_major> pq_centers,
-  raft::device_vector_view<const float, uint32_t> pq_center_norms,
-  raft::device_matrix_view<const float, uint32_t, raft::row_major> vq_centers,
-  raft::device_vector_view<const LabelT, IdxT, raft::row_major> vq_labels,
-  uint32_t pq_bits,
-  raft::device_matrix_view<uint8_t, IdxT, raft::row_major> codes)
-{
-  using nearest_t       = raft::KeyValuePair<int, float>;
-  constexpr auto kL2    = cuvs::distance::DistanceType::L2Expanded;
-  const int n_rows      = dataset.extent(0);
-  const int pq_len      = pq_centers.extent(1);
-  const int n_centers   = 1 << pq_bits;
-  const uint32_t pq_dim = dataset.extent(1) / pq_len;
-  if (n_rows == 0) { return; }
-
-  auto stream = raft::resource::get_cuda_stream(res);
-  auto mr     = raft::resource::get_workspace_resource_ref(res);
-  rmm::device_uvector<float> subspace(size_t(n_rows) * pq_len, stream, mr);
-  rmm::device_uvector<float> norms(n_rows, stream, mr);
-  rmm::device_uvector<nearest_t> nearest(n_rows, stream, mr);
-  rmm::device_uvector<char> workspace(0, stream, mr);
-  const cuvs::distance::detail::Top1nnTuning tuning{};
-
-  constexpr uint32_t kBlockSize = 256;
-  const uint32_t n_blocks       = raft::div_rounding_up_safe<uint32_t>(n_rows, kBlockSize);
-  for (uint32_t j = 0; j < pq_dim; j++) {
-    gather_subspace_kernel<<<n_blocks, kBlockSize, 0, stream.get()>>>(
-      raft::make_device_matrix_view<float, IdxT>(subspace.data(), n_rows, pq_len),
-      raft::make_device_vector_view<float, IdxT>(norms.data(), n_rows),
-      dataset,
-      vq_centers,
-      vq_labels,
-      j);
-    RAFT_CUDA_TRY(cudaPeekAtLastError());
-    const float* centers = pq_centers.data_handle() + size_t(j) * n_centers * pq_len;
-    const auto plan =
-      cuvs::distance::probe_top_1_nn<float, int>(res,
-                                                 subspace.data(),
-                                                 centers,
-                                                 n_rows,
-                                                 n_centers,
-                                                 pq_len,
-                                                 tuning,
-                                                 kL2,
-                                                 cuvs::distance::detail::Top1nnBackend::Cutlass);
-    RAFT_EXPECTS(plan.available, "The fused 1-NN is unavailable for this PQ encoding");
-    if (workspace.size() < plan.workspace_bytes) { workspace.resize(plan.workspace_bytes, stream); }
-    cuvs::distance::top_1_nn<float, int>(res,
-                                         nearest.data(),
-                                         subspace.data(),
-                                         centers,
-                                         norms.data(),
-                                         pq_center_norms.data_handle() + size_t(j) * n_centers,
-                                         n_rows,
-                                         n_centers,
-                                         pq_len,
-                                         tuning,
-                                         workspace.data(),
-                                         workspace.size(),
-                                         false,
-                                         true,
-                                         true,
-                                         kL2,
-                                         0.0f,
-                                         plan);
-    pack_subspace_codes_kernel<<<n_blocks, kBlockSize, 0, stream.get()>>>(
-      codes,
-      raft::make_device_vector_view<const nearest_t, IdxT>(nearest.data(), n_rows),
-      pq_bits,
-      j);
-    RAFT_CUDA_TRY(cudaPeekAtLastError());
-  }
-}
-
 template <typename MathT, typename IdxT, typename DatasetT>
 void process_and_fill_codes_subspaces(
   const raft::resources& res,
@@ -1043,42 +896,37 @@ void process_and_fill_codes_subspaces(
     cuvs::spatial::knn::detail::utils::check_pointer_residency(dataset.data_handle()) ==
     cuvs::spatial::knn::detail::utils::pointer_residency::host_only;
 
-  auto use_fused_1nn = [&](ix_t batch_size) {
-    return std::is_same_v<MathT, float> && use_fused_1nn_encoding(res, batch_size, pq_len, pq_bits);
-  };
-  rmm::device_uvector<float> pq_center_norms(
-    use_fused_1nn(max_batch_size) ? pq_centers.extent(0) : 0,
-    stream,
-    raft::resource::get_workspace_resource_ref(res));
-  if constexpr (std::is_same_v<MathT, float>) {
-    if (!pq_center_norms.is_empty()) {
-      raft::linalg::norm<raft::linalg::L2Norm, raft::Apply::ALONG_ROWS>(
-        res,
-        pq_centers,
-        raft::make_device_vector_view<float, uint32_t>(pq_center_norms.data(),
-                                                       pq_center_norms.size()));
+#if CUVS_CUTILE_ENABLED
+  std::optional<pq_encode_tile_codebooks> cutile_books;
+  if constexpr (std::is_same_v<MathT, float> && std::is_same_v<data_t, float>) {
+    if (dim == pq_dim * pq_len) {
+      if (auto plan = plan_pq_encode_tile(pq_dim, pq_len, pq_bits)) {
+        cutile_books = make_pq_encode_tile_codebooks(res, *plan, pq_centers.data_handle());
+      }
     }
   }
+#endif
 
   bool need_batching = n_rows > kReasonableMaxBatchSize;
   auto launch_work   = [&](auto& dataset_view, auto& labels_view, auto& codes_view) {
     if (!vq_labels.empty() && !vq_centers.empty()) {
       predict_vq<label_t>(res, dataset_view, vq_centers, labels_view);
     }
-    if constexpr (std::is_same_v<MathT, float>) {
-      if (!pq_center_norms.is_empty() && use_fused_1nn(dataset_view.extent(0))) {
-        encode_subspaces_fused_1nn(res,
-                                   raft::make_const_mdspan(dataset_view),
-                                   pq_centers,
-                                   raft::make_device_vector_view<const float, uint32_t>(
-                                     pq_center_norms.data(), pq_center_norms.size()),
-                                   vq_centers,
-                                   raft::make_const_mdspan(labels_view),
-                                   pq_bits,
-                                   codes_view);
+#if CUVS_CUTILE_ENABLED
+    if constexpr (std::is_same_v<MathT, float> && std::is_same_v<data_t, float>) {
+      if (cutile_books.has_value()) {
+        pq_encode_tile(res,
+                       *cutile_books,
+                       dataset_view.data_handle(),
+                       dataset_view.extent(0),
+                       vq_centers.data_handle(),
+                       vq_centers.extent(0),
+                       labels_view.empty() ? nullptr : labels_view.data_handle(),
+                       codes_view.data_handle());
         return;
       }
     }
+#endif
     dim3 blocks(
       raft::div_rounding_up_safe<ix_t>(dataset_view.extent(0), kBlockSize / threads_per_vec), 1, 1);
     kernel<<<blocks, threads, shared_memory_size, stream.get()>>>(

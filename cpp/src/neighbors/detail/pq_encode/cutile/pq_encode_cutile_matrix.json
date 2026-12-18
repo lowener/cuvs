@@ -1,0 +1,50 @@
+{
+  "output_format": "cubin",
+  "artifact_ext": "cubin",
+  "register": "cubin",
+  "data_type": "float",
+  "metric": "l2",
+  "index_type": "int32",
+  "tile_m": 128,
+  "tile_n": 128,
+  "subspaces": 16,
+  "occupancy": 2,
+  "artifact_basename": "@precision@_@code_type@_k@tile_k@@k_suffix@_@gpu_code@",
+  "export_args": "--precision @precision@ --code-type @code_type@ --subspaces @subspaces@ --center-tiles @center_tiles@ --k-loop @k_loop@",
+  "_code": [
+    {
+      "code_type": "uint8",
+      "code_ctype": "uint8_t",
+      "center_tiles": 2,
+      "_variant": [
+        {"precision": "3xtf32", "tile_k": 2, "k_loop": 0, "k_suffix": "", "k_loop_bool": "false"},
+        {"precision": "3xtf32", "tile_k": 4, "k_loop": 0, "k_suffix": "", "k_loop_bool": "false"},
+        {"precision": "3xtf32", "tile_k": 8, "k_loop": 0, "k_suffix": "", "k_loop_bool": "false"},
+        {"precision": "tf32", "tile_k": 16, "k_loop": 0, "k_suffix": "", "k_loop_bool": "false"},
+        {"precision": "tf32", "tile_k": 32, "k_loop": 0, "k_suffix": "", "k_loop_bool": "false"},
+        {"precision": "tf32", "tile_k": 32, "k_loop": 1, "k_suffix": "x", "k_loop_bool": "true"}
+      ]
+    },
+    {
+      "code_type": "uint16",
+      "code_ctype": "uint16_t",
+      "center_tiles": 0,
+      "_variant": [
+        {"precision": "3xtf32", "tile_k": 4, "k_loop": 0, "k_suffix": "", "k_loop_bool": "false"},
+        {"precision": "3xtf32", "tile_k": 8, "k_loop": 0, "k_suffix": "", "k_loop_bool": "false"},
+        {"precision": "tf32", "tile_k": 16, "k_loop": 0, "k_suffix": "", "k_loop_bool": "false"},
+        {"precision": "tf32", "tile_k": 32, "k_loop": 0, "k_suffix": "", "k_loop_bool": "false"},
+        {"precision": "tf32", "tile_k": 32, "k_loop": 1, "k_suffix": "x", "k_loop_bool": "true"}
+      ]
+    }
+  ],
+  "_architecture": [
+    {"gpu_code": "sm_80", "cc_major": 8, "cc_minor": 0, "arch_tag": "cutile_arch_8_0"},
+    {"gpu_code": "sm_86", "cc_major": 8, "cc_minor": 6, "arch_tag": "cutile_arch_8_6"},
+    {"gpu_code": "sm_90", "cc_major": 9, "cc_minor": 0, "arch_tag": "cutile_arch_9_0"},
+    {"gpu_code": "sm_100", "cc_major": 10, "cc_minor": 0, "arch_tag": "cutile_arch_10_0"},
+    {"gpu_code": "sm_103", "cc_major": 10, "cc_minor": 3, "arch_tag": "cutile_arch_10_3"},
+    {"gpu_code": "sm_107", "cc_major": 10, "cc_minor": 7, "arch_tag": "cutile_arch_10_7"},
+    {"gpu_code": "sm_120", "cc_major": 12, "cc_minor": 0, "arch_tag": "cutile_arch_12_0"}
+  ]
+}

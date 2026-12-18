@@ -487,6 +487,7 @@ ConfigureTest(
   GPUS 1
   PERCENT 100
 )
+target_compile_definitions(PREPROCESSING_TEST PRIVATE CUVS_CUTILE_ENABLED=${CUVS_CUTILE_ENABLED})
 
 ConfigureTest(
   NAME STATS_TEST

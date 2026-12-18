@@ -5,6 +5,7 @@
 
 #include "../test_utils.cuh"
 #include <chrono>
+#include <cuvs/detail/jit_lto/cutile_compat.hpp>
 #include <cuvs/preprocessing/quantize/pq.hpp>
 #include <cuvs/stats/trustworthiness_score.hpp>
 #include <raft/core/host_mdarray.hpp>
@@ -12,8 +13,14 @@
 #include <raft/matrix/gather.cuh>
 #include <raft/matrix/init.cuh>
 #include <raft/random/make_blobs.cuh>
+#include <raft/random/rng.cuh>
 #include <raft/util/cudart_utils.hpp>
+#include <rmm/device_uvector.hpp>
 #include <rmm/mr/managed_memory_resource.hpp>
+
+#if CUVS_CUTILE_ENABLED
+#include "../../src/neighbors/detail/pq_encode/cutile/pq_encode_tile.hpp"
+#endif
 
 namespace cuvs::preprocessing::quantize::pq {
 
@@ -149,8 +156,9 @@ uint64_t count_codes_not_nearest(const raft::resources& res,
           best_norm = c_norm;
         }
       }
-      // The encoders may compute the expanded form |x|^2 + |y|^2 - 2xy in float precision.
-      if (chosen - best > 1e-5 * (2 * x_norm + chosen_norm + best_norm)) { count++; }
+      // The encoders may compute the expanded form |x|^2 + |y|^2 - 2xy from TF32-rounded inputs,
+      // which moves every distance by up to 2^-9 (|x|^2 + |y|^2).
+      if (chosen - best > 0x1p-9 * (2 * x_norm + chosen_norm + best_norm)) { count++; }
     }
     return count;
   });
@@ -237,7 +245,7 @@ class ProductQuantizationTest : public ::testing::TestWithParam<ProductQuantizat
     compare_vectors_l2(handle, orig_data, rec_data.view(), compression_ratio, 0.04, false);
   }
 
-  /** Checks that every subspace of every row is encoded with its nearest center. */
+  /** Checks that every subspace of every row is encoded with its nearest center, up to rounding. */
   void check_nearest_centers(const cuvs::preprocessing::quantize::pq::quantizer<T>& quantizer,
                              raft::device_matrix_view<const uint8_t, int64_t> codes,
                              std::optional<raft::device_vector_view<uint32_t, int64_t>> vq_labels)
@@ -459,6 +467,98 @@ TEST(ProductQuantizationTestF, MakeVpqDatasetFromPaddedView)
   EXPECT_NE(vpq.data_const_view().data_handle(), nullptr);
 }
 
+#if CUVS_CUTILE_ENABLED
+/**
+ * Every device with cuTile kernels encodes with cuTile, rather than falling back to SIMT, except
+ * for one-element subspaces with more than 2^10 centers.
+ */
+TEST(ProductQuantizationTestF, CuTileEncoderAvailable)
+{
+  if (!cuvs::detail::jit_lto::cutile_launch_available_on_current_device()) {
+    GTEST_SKIP() << "No cuTile kernels for this device";
+  }
+  for (uint32_t pq_bits : {4u, 7u, 8u, 9u, 10u, 11u, 12u, 16u}) {
+    for (uint32_t pq_len : {1u, 2u, 3u, 4u, 5u, 8u, 9u, 16u, 17u, 32u, 33u, 64u}) {
+      const bool expected = pq_len > 1 || pq_bits <= 10;
+      EXPECT_EQ(cuvs::neighbors::detail::plan_pq_encode_tile(16, pq_len, pq_bits).has_value(),
+                expected)
+        << "pq_len " << pq_len << ", pq_bits " << pq_bits;
+    }
+  }
+}
+
+/**
+ * The cuTile encoder writes the same codes whether it reads the rows, VQ centers, and codebooks in
+ * place or through padded copies, and whether it writes the codes in place or packs them.
+ */
+TEST(ProductQuantizationTestF, CuTileEncoderLayouts)
+{
+  namespace detail = cuvs::neighbors::detail;
+  if (!cuvs::detail::jit_lto::cutile_launch_available_on_current_device()) {
+    GTEST_SKIP() << "No cuTile kernels for this device";
+  }
+  raft::resources handle;
+  auto stream = raft::resource::get_cuda_stream(handle);
+  raft::random::RngState rng(42);
+  constexpr int64_t n_rows = 1000;
+  constexpr uint32_t n_vq  = 3;
+  std::vector<uint32_t> h_labels(n_rows);
+  for (int64_t i = 0; i < n_rows; i++) {
+    h_labels[i] = (i * 7) % n_vq;
+  }
+  rmm::device_uvector<uint32_t> labels(n_rows, stream);
+  raft::copy(labels.data(), h_labels.data(), n_rows, stream);
+
+  struct encoder_shape {
+    uint32_t pq_dim, pq_len, pq_bits;
+  };
+  for (auto [pq_dim, pq_len, pq_bits] : std::vector<encoder_shape>{
+         {16, 2, 8}, {16, 4, 8}, {20, 7, 6}, {32, 12, 10}, {4, 4, 16}, {16, 36, 8}}) {
+    SCOPED_TRACE(testing::Message()
+                 << "pq_dim " << pq_dim << ", pq_len " << pq_len << ", pq_bits " << pq_bits);
+    auto plan = detail::plan_pq_encode_tile(pq_dim, pq_len, pq_bits);
+    ASSERT_TRUE(plan.has_value());
+    const int64_t dim     = int64_t{pq_dim} * pq_len;
+    const int64_t row_len = (int64_t{pq_dim} * pq_bits + 7) / 8;
+    const size_t book_len = (size_t{pq_dim} << pq_bits) * pq_len;
+
+    // The copies hold the same values one element past a 16-byte boundary.
+    auto make_input = [&](size_t n, float lo, float hi) {
+      std::pair arrays{rmm::device_uvector<float>(n, stream),
+                       rmm::device_uvector<float>(n + 1, stream)};
+      raft::random::uniform(handle, rng, arrays.first.data(), n, lo, hi);
+      raft::copy(arrays.second.data() + 1, arrays.first.data(), n, stream);
+      return arrays;
+    };
+    auto [data, data_shifted] = make_input(n_rows * dim, -1.0f, 1.0f);
+    auto [vq, vq_shifted]     = make_input(n_vq * dim, -0.5f, 0.5f);
+    auto [book, book_shifted] = make_input(book_len, -1.0f, 1.0f);
+
+    const auto books = detail::make_pq_encode_tile_codebooks(handle, *plan, book.data());
+    const auto books_shifted =
+      detail::make_pq_encode_tile_codebooks(handle, *plan, book_shifted.data() + 1);
+    rmm::device_uvector<uint8_t> codes(n_rows * row_len, stream);
+    rmm::device_uvector<uint8_t> codes_shifted(n_rows * row_len + 1, stream);
+    for (bool with_labels : {true, false}) {
+      const uint32_t* vq_labels = with_labels ? labels.data() : nullptr;
+      detail::pq_encode_tile(
+        handle, books, data.data(), n_rows, vq.data(), n_vq, vq_labels, codes.data());
+      detail::pq_encode_tile(handle,
+                             books_shifted,
+                             data_shifted.data() + 1,
+                             n_rows,
+                             vq_shifted.data() + 1,
+                             n_vq,
+                             vq_labels,
+                             codes_shifted.data() + 1);
+      ASSERT_TRUE(devArrMatch(
+        codes.data(), codes_shifted.data() + 1, codes.size(), Compare<uint8_t>(), stream.get()))
+        << "with_labels " << with_labels;
+    }
+  }
+}
+#endif
+
 // Define test cases with different parameters
 template <typename T>
 const std::vector<ProductQuantizationInputs<T>> inputs = {
@@ -551,7 +651,7 @@ const std::vector<ProductQuantizationInputs<T>> inputs = {
    false,
    42ULL},
 
-  // Long subspaces and large codebooks, encoded with the fused 1-NN
+  // Long subspaces and large codebooks
   {2000,
    256,
    5,
@@ -572,7 +672,7 @@ const std::vector<ProductQuantizationInputs<T>> inputs = {
    true,
    true,
    42ULL},
-  {5000,
+  {20000,
    256,
    10,
    16,
@@ -592,7 +692,60 @@ const std::vector<ProductQuantizationInputs<T>> inputs = {
    true,
    false,
    42ULL},
-  // More than one batch: the full batches use the fused 1-NN, the last one the SIMT kernel
+  {70000,
+   64,
+   8,
+   8,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   0,
+   false,
+   true,
+   false,
+   42ULL},
+  // Subspaces that the cuTile encoder reads through padded copies, with the VQ centers subtracted
+  {20000,
+   96,
+   10,
+   16,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   0,
+   false,
+   true,
+   false,
+   42ULL},
+  {10000,
+   64,
+   12,
+   32,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   0,
+   false,
+   true,
+   false,
+   42ULL},
+  {3000, 21, 8, 3, cuvs::cluster::kmeans::kmeans_type::KMeansBalanced, 6, true, true, true, 42ULL},
+  {2000,
+   330,
+   7,
+   10,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   5,
+   true,
+   true,
+   false,
+   42ULL},
+  // Subspaces of two elements, which the cuTile encoder reads in place
+  {1000,
+   50,
+   4,
+   25,
+   cuvs::cluster::kmeans::kmeans_type::KMeansBalanced,
+   8,
+   true,
+   true,
+   false,
+   42ULL},
+  // More than one batch
   {140000,
    64,
    8,
