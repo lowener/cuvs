@@ -24,6 +24,7 @@ struct cuvsProductQuantizerParams {
   cuvsKMeansType pq_kmeans_type;
   uint32_t max_train_points_per_pq_code;
   uint32_t max_train_points_per_vq_cluster;
+  bool use_batched_kmeans;
 };
 ```
 
@@ -32,14 +33,15 @@ struct cuvsProductQuantizerParams {
 | Name | Type | Description |
 | --- | --- | --- |
 | `pq_bits` | `uint32_t` | The bit length of the vector element after compression by PQ.<br /><br />Possible values: within [4, 16].<br /><br />Hint: the smaller the 'pq_bits', the smaller the index size and the better the search performance, but the lower the recall. |
-| `pq_dim` | `uint32_t` | The dimensionality of the vector after compression by PQ. When zero, an optimal value is selected using a heuristic.<br /><br />TODO: at the moment `dim` must be a multiple `pq_dim`. |
+| `pq_dim` | `uint32_t` | The dimensionality of the vector after compression by PQ. When zero, an optimal value is selected using a heuristic.<br /><br />Each of the `pq_dim` subspaces has `pq_len = ceil(dim / pq_dim)` components. When `pq_dim` does not divide `dim`, the vectors are zero-padded to `pq_dim * pq_len` components, without copying the dataset. |
 | `use_subspaces` | `bool` | Whether to use subspaces for product quantization (PQ). When true, one PQ codebook is used for each subspace. Otherwise, a single PQ codebook is used. |
 | `use_vq` | `bool` | Whether to use Vector Quantization (KMeans) before product quantization (PQ). When true, VQ is used before PQ. When false, only product quantization is used. |
 | `vq_n_centers` | `uint32_t` | Vector Quantization (VQ) codebook size - number of "coarse cluster centers". When zero, an optimal value is selected using a heuristic. When one, only product quantization is used. |
-| `kmeans_n_iters` | `uint32_t` | The number of iterations searching for kmeans centers (both VQ & PQ phases). |
+| `kmeans_n_iters` | `uint32_t` | The number of iterations searching for kmeans centers (both VQ & PQ phases); 25 from cuvsProductQuantizerParamsCreate. With balanced k-means, zero selects 25 iterations for the batched PQ k-means (see `use_batched_kmeans`) and 20 otherwise. |
 | `pq_kmeans_type` | [`cuvsKMeansType`](/api-reference/c-api-cluster-kmeans#cuvskmeanstype) | The type of kmeans algorithm to use for PQ training. |
 | `max_train_points_per_pq_code` | `uint32_t` | The max number of data points to use per PQ code during PQ codebook training. Using more data points per PQ code may increase the quality of PQ codebook but may also increase the build time. We will use `pq_n_centers * max_train_points_per_pq_code` training points to train each PQ codebook. |
 | `max_train_points_per_vq_cluster` | `uint32_t` | The max number of data points to use per VQ cluster. |
+| `use_batched_kmeans` | `bool` | Whether to train the codebooks of all subspaces at once with one batched balanced k-means, instead of one k-means per subspace. Only applies when `use_subspaces` is true. Configurations the batched k-means does not support fall back to one k-means per subspace: regular k-means, `pq_bits > 8` or `pq_len > 16`. |
 
 <a id="cuvsproductquantizerparamscreate"></a>
 ### cuvsProductQuantizerParamsCreate

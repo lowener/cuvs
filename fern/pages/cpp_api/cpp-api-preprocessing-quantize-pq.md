@@ -31,6 +31,7 @@ struct params {
   bool use_vq;
   uint32_t vq_n_centers;
   kmeans_params_variant kmeans_params;
+  bool use_batched_kmeans;
   uint32_t max_train_points_per_pq_code;
   uint32_t max_train_points_per_vq_cluster;
 };
@@ -41,11 +42,12 @@ struct params {
 | Name | Type | Description |
 | --- | --- | --- |
 | `pq_bits` | `uint32_t` | The bit length of the vector element after compression by PQ.<br /><br />Possible value range: [4-16].<br /><br />Hint: the smaller the 'pq_bits', the smaller the index size and the faster the fit/transform time, but the lower the recall. |
-| `pq_dim` | `uint32_t` | The dimensionality of the vector after compression by PQ. When zero, dim / 4 is used as default.<br /><br />TODO: at the moment `dim` must be a multiple `pq_dim`. |
+| `pq_dim` | `uint32_t` | The dimensionality of the vector after compression by PQ. When zero, dim / 4 is used as default.<br /><br />Each of the `pq_dim` subspaces has `pq_len = ceil(dim / pq_dim)` components. When `pq_dim` does not divide `dim`, the vectors are zero-padded to `pq_dim * pq_len` components, without copying the dataset: training, `transform` and `inverse_transform` behave as if the data had that many zero columns appended, and `inverse_transform` outputs the original `dim` columns. |
 | `use_subspaces` | `bool` | Whether to use subspaces for product quantization (PQ). When true, one PQ codebook is used for each subspace. Otherwise, a single PQ codebook is used. |
 | `use_vq` | `bool` | Whether to use Vector Quantization (KMeans) before product quantization (PQ). When true, VQ is used and PQ is trained on the residuals. |
 | `vq_n_centers` | `uint32_t` | Vector Quantization (VQ) codebook size - number of "coarse cluster centers". When zero, an optimal value is selected using a heuristic. (sqrt(n_rows)) |
-| `kmeans_params` | [`kmeans_params_variant`](/api-reference/cpp-api-preprocessing-quantize-pq#kmeans-params-variant) | K-means parameters for PQ codebook training.<br /><br />Set to cuvs::cluster::kmeans::balanced_params for balanced k-means (default), or cuvs::cluster::kmeans::params for regular k-means. The active variant type selects the algorithm; balanced k-means tends to be faster for PQ training where cluster sizes are approximately equal. Only L2Expanded metric is supported. The number of clusters is always set to 1 &lt;&lt; pq_bits. |
+| `kmeans_params` | [`kmeans_params_variant`](/api-reference/cpp-api-preprocessing-quantize-pq#kmeans-params-variant) | K-means parameters for PQ codebook training.<br /><br />Set to cuvs::cluster::kmeans::balanced_params for balanced k-means (default), or cuvs::cluster::kmeans::params for regular k-means. The active variant type selects the algorithm; balanced k-means tends to be faster for PQ training where cluster sizes are approximately equal. Only L2Expanded metric is supported. The number of clusters is always set to 1 &lt;&lt; pq_bits.<br /><br />With balanced k-means, `n_iters = 0` (the default) selects the number of iterations: 25 when the codebooks are trained with the batched k-means (see `use_batched_kmeans`), which gets a few more but much cheaper iterations to about match the quality, and 20 otherwise and for VQ. |
+| `use_batched_kmeans` | `bool` | Whether to train the codebooks of all subspaces at once with one batched balanced k-means, instead of one k-means per subspace. Only applies when `use_subspaces` is true. Configurations the batched k-means does not support fall back to one k-means per subspace: regular k-means, `balanced_donor_selection::Random`, packed binary data, `pq_bits > 8` or `pq_len > 16`. |
 | `max_train_points_per_pq_code` | `uint32_t` | The max number of data points to use per PQ code during PQ codebook training. Using more data points per PQ code may increase the quality of PQ codebook but may also increase the build time. We will use `pq_n_centers * max_train_points_per_pq_code` training points to train each PQ codebook. |
 | `max_train_points_per_vq_cluster` | `uint32_t` | The max number of data points to use per VQ cluster during training. |
 

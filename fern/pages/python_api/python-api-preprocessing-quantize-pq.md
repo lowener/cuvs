@@ -83,19 +83,20 @@ Parameters for product quantization
 | Name | Type | Description |
 | --- | --- | --- |
 | `pq_bits` | `int` | specifies the bit length of the vector element after compression by PQ<br />possible values: within [4, 16] |
-| `pq_dim` | `int` | specifies the dimensionality of the vector after compression by PQ |
+| `pq_dim` | `int` | specifies the dimensionality of the vector after compression by PQ. Need not divide the input dimension: the vectors are then zero-padded to pq_dim * ceil(dim / pq_dim) components, without copying the data. |
 | `use_subspaces` | `bool` | specifies whether to use subspaces for product quantization (PQ). When true, one PQ codebook is used for each subspace. Otherwise, a single PQ codebook is used. |
 | `use_vq` | `bool` | specifies whether to use Vector Quantization (KMeans) before product quantization (PQ). |
 | `vq_n_centers` | `int` | specifies the number of centers for the vector quantizer. When zero, an optimal value is selected using a heuristic. When one, only product quantization is used. |
-| `kmeans_n_iters` | `int` | specifies the number of iterations searching for kmeans centers |
+| `kmeans_n_iters` | `int` | specifies the number of iterations searching for kmeans centers, 25 by default (both VQ and PQ phases). With balanced k-means, zero selects 25 iterations for the batched PQ k-means (see use_batched_kmeans) and 20 otherwise. |
 | `pq_kmeans_type` | `str` | specifies the type of kmeans algorithm to use for PQ training<br />possible values: "kmeans", "kmeans_balanced" |
 | `max_train_points_per_pq_code` | `int` | specifies the max number of data points to use per PQ code during PQ codebook training. Using more data points per PQ code may increase the quality of PQ codebook but may also increase the build time. |
 | `max_train_points_per_vq_cluster` | `int` | specifies the max number of data points to use per VQ cluster. |
+| `use_batched_kmeans` | `bool` | specifies whether to train the codebooks of all subspaces at once with one batched balanced k-means, instead of one k-means per subspace. Only applies when use_subspaces is true. Falls back to one k-means per subspace for "kmeans", pq_bits &gt; 8 or more than 16 components per subspace. |
 
 **Constructor**
 
 ```python
-def __init__(self, *, pq_bits=8, pq_dim=0, use_subspaces=True, use_vq=False, vq_n_centers=0, kmeans_n_iters=25, pq_kmeans_type="kmeans_balanced", max_train_points_per_pq_code=256, max_train_points_per_vq_cluster=1024)
+def __init__(self, *, pq_bits=8, pq_dim=0, use_subspaces=True, use_vq=False, vq_n_centers=0, kmeans_n_iters=25, pq_kmeans_type="kmeans_balanced", max_train_points_per_pq_code=256, max_train_points_per_vq_cluster=1024, use_batched_kmeans=True)
 ```
 
 **Members**
@@ -111,6 +112,7 @@ def __init__(self, *, pq_bits=8, pq_dim=0, use_subspaces=True, use_vq=False, vq_
 | `max_train_points_per_vq_cluster` | property |
 | `use_vq` | property |
 | `use_subspaces` | property |
+| `use_batched_kmeans` | property |
 
 ### pq_bits
 
@@ -164,6 +166,12 @@ def use_vq(self)
 
 ```python
 def use_subspaces(self)
+```
+
+### use_batched_kmeans
+
+```python
+def use_batched_kmeans(self)
 ```
 
 ## PQDatasetParams

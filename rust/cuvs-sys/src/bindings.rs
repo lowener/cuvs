@@ -2868,11 +2868,12 @@ pub struct cuvsProductQuantizerParams {
     pub pq_kmeans_type: cuvsKMeansType,
     pub max_train_points_per_pq_code: u32,
     pub max_train_points_per_vq_cluster: u32,
+    pub use_batched_kmeans: bool,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of cuvsProductQuantizerParams"]
-        [::std::mem::size_of::<cuvsProductQuantizerParams>() - 32usize];
+        [::std::mem::size_of::<cuvsProductQuantizerParams>() - 36usize];
     ["Alignment of cuvsProductQuantizerParams"]
         [::std::mem::align_of::<cuvsProductQuantizerParams>() - 4usize];
     ["Offset of field: cuvsProductQuantizerParams::pq_bits"]
@@ -2897,6 +2898,8 @@ const _: () = {
         cuvsProductQuantizerParams,
         max_train_points_per_vq_cluster
     ) - 28usize];
+    ["Offset of field: cuvsProductQuantizerParams::use_batched_kmeans"]
+        [::std::mem::offset_of!(cuvsProductQuantizerParams, use_batched_kmeans) - 32usize];
 };
 pub type cuvsProductQuantizerParams_t = *mut cuvsProductQuantizerParams;
 unsafe extern "C" {

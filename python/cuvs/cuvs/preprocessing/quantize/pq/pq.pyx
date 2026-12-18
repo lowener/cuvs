@@ -54,7 +54,9 @@ cdef class QuantizerParams:
         specifies the bit length of the vector element after compression by PQ
         possible values: within [4, 16]
     pq_dim: int
-        specifies the dimensionality of the vector after compression by PQ
+        specifies the dimensionality of the vector after compression by PQ.
+        Need not divide the input dimension: the vectors are then zero-padded
+        to pq_dim * ceil(dim / pq_dim) components, without copying the data.
     use_subspaces: bool
         specifies whether to use subspaces for product quantization (PQ).
         When true, one PQ codebook is used for each subspace. Otherwise, a
@@ -67,7 +69,10 @@ cdef class QuantizerParams:
         When zero, an optimal value is selected using a heuristic.
         When one, only product quantization is used.
     kmeans_n_iters: int
-        specifies the number of iterations searching for kmeans centers
+        specifies the number of iterations searching for kmeans centers,
+        25 by default (both VQ and PQ phases). With balanced k-means, zero
+        selects 25 iterations for the batched PQ k-means (see
+        use_batched_kmeans) and 20 otherwise.
     pq_kmeans_type: str
         specifies the type of kmeans algorithm to use for PQ training
         possible values: "kmeans", "kmeans_balanced"
@@ -77,6 +82,12 @@ cdef class QuantizerParams:
         quality of PQ codebook but may also increase the build time.
     max_train_points_per_vq_cluster: int
         specifies the max number of data points to use per VQ cluster.
+    use_batched_kmeans: bool
+        specifies whether to train the codebooks of all subspaces at once with
+        one batched balanced k-means, instead of one k-means per subspace.
+        Only applies when use_subspaces is true. Falls back to one k-means per
+        subspace for "kmeans", pq_bits > 8 or more than 16 components per
+        subspace.
     """
 
     cdef cuvsProductQuantizerParams * params
@@ -91,7 +102,8 @@ cdef class QuantizerParams:
                  use_vq=False, vq_n_centers=0, kmeans_n_iters=25,
                  pq_kmeans_type="kmeans_balanced",
                  max_train_points_per_pq_code=256,
-                 max_train_points_per_vq_cluster=1024):
+                 max_train_points_per_vq_cluster=1024,
+                 use_batched_kmeans=True):
         if pq_bits < 4 or pq_bits > 16:
             raise ValueError("pq_bits must be within [4, 16]")
         self.params.pq_bits = pq_bits
@@ -104,6 +116,7 @@ cdef class QuantizerParams:
         self.params.pq_kmeans_type = <cuvsKMeansType>pq_kmeans_type_c
         self.params.max_train_points_per_pq_code = max_train_points_per_pq_code
         self.params.max_train_points_per_vq_cluster = max_train_points_per_vq_cluster
+        self.params.use_batched_kmeans = use_batched_kmeans
 
     @property
     def pq_bits(self):
@@ -140,6 +153,10 @@ cdef class QuantizerParams:
     @property
     def use_subspaces(self):
         return self.params.use_subspaces
+
+    @property
+    def use_batched_kmeans(self):
+        return self.params.use_batched_kmeans
 
 
 cdef class Quantizer:
