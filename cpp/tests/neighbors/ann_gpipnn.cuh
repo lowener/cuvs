@@ -31,8 +31,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <limits>
 #include <numeric>
 #include <set>
+#include <string>
+#include <system_error>
 #include <vector>
 
 namespace cuvs::neighbors::experimental::gpipnn {
@@ -124,6 +131,34 @@ struct narrow_to_int_op {
 
 /** Owner field of a key built by `detail::make_sort_key`. */
 inline auto key_owner(uint64_t key) -> detail::id_t { return static_cast<detail::id_t>(key >> 32); }
+
+/** Whole contents of a binary file, or nothing when it cannot be opened. */
+inline auto read_binary_file(const std::string& path) -> std::vector<char>
+{
+  std::ifstream is(path, std::ios::binary);
+  return std::vector<char>(std::istreambuf_iterator<char>(is), std::istreambuf_iterator<char>());
+}
+
+/** A `V` read from `buf` at byte `offset`, which need not be aligned. */
+template <typename V>
+auto read_at(const std::vector<char>& buf, size_t offset) -> V
+{
+  V v;
+  std::memcpy(&v, buf.data() + offset, sizeof(V));
+  return v;
+}
+
+/** Removes the files a serialization test writes beside `tmp_index_file`'s own. */
+struct remove_on_exit {
+  std::vector<std::string> paths;
+  ~remove_on_exit()
+  {
+    std::error_code ec;
+    for (const auto& p : paths) {
+      std::filesystem::remove(p, ec);
+    }
+  }
+};
 
 /**
  * Whole-array HashPrune: sketch, allocate, merge once.
@@ -697,6 +732,137 @@ class AnnGpipnnTest : public ::testing::TestWithParam<AnnGpipnnInputs> {
     const auto other = build_once(seed + 1);
     ASSERT_NE(first, other) << "changing the seed left the graph identical, so the build is no "
                                "longer randomized by it";
+  }
+
+  /**
+   * Reads back every file `serialize` writes, in both layouts, and checks it byte for byte against
+   * the graph and dataset it was given.
+   *
+   * The entry point is checked against a host recomputation of the row nearest the centroid. The
+   * device sums the centroid in another order and measures distances in fp32, so a near tie may
+   * resolve to a different row; what is asserted is that the chosen row is as near as the nearest
+   * to within that precision.
+   */
+  void testSerialize()
+  {
+    auto database_view = raft::make_device_matrix_view<const DataT, int64_t>(
+      static_cast<const DataT*>(database.data()), ps.n_rows, ps.dim);
+    auto graph = raft::make_device_matrix<IdxT, int64_t>(handle_, ps.n_rows, ps.graph_degree);
+    build_graph(handle_, make_params(), database_view, graph.view());
+    auto graph_view = raft::make_const_mdspan(graph.view());
+
+    const auto n_rows = static_cast<uint64_t>(ps.n_rows);
+    const auto dim    = static_cast<uint64_t>(ps.dim);
+    const auto degree = static_cast<uint64_t>(ps.graph_degree);
+    std::vector<IdxT> h_graph(n_rows * degree);
+    std::vector<DataT> h_data(n_rows * dim);
+    raft::update_host(h_graph.data(), graph.data_handle(), h_graph.size(), stream_);
+    raft::update_host(h_data.data(), database.data(), h_data.size(), stream_);
+    raft::resource::sync_stream(handle_);
+
+    tmp_index_file index_file;
+    const std::string prefix         = index_file.filename;
+    const std::string aligned_prefix = prefix + "_aligned";
+    remove_on_exit cleanup{
+      {prefix + ".data", aligned_prefix + "_disk.index", aligned_prefix + ".data"}};
+
+    serialize(handle_, prefix, database_view, graph_view);
+    serialize(handle_, aligned_prefix, database_view, graph_view, false, true);
+
+    // DiskANN in-memory graph: a 24-byte header, then each node's degree and adjacency list.
+    const auto index = read_binary_file(prefix);
+    ASSERT_EQ(index.size(), 24 + n_rows * (degree + 1) * sizeof(uint32_t));
+    EXPECT_EQ(read_at<uint64_t>(index, 0), index.size()) << "recorded index size";
+    EXPECT_EQ(read_at<uint32_t>(index, 8), degree) << "recorded max degree";
+    const auto start = read_at<uint32_t>(index, 12);
+    ASSERT_LT(start, n_rows);
+    EXPECT_EQ(read_at<uint64_t>(index, 16), 0u) << "frozen point count";
+    for (uint64_t i = 0; i < n_rows; i++) {
+      const size_t node = 24 + i * (degree + 1) * sizeof(uint32_t);
+      ASSERT_EQ(read_at<uint32_t>(index, node), degree) << "degree of row " << i;
+      ASSERT_EQ(std::memcmp(index.data() + node + sizeof(uint32_t),
+                            h_graph.data() + i * degree,
+                            degree * sizeof(uint32_t)),
+                0)
+        << "adjacency of row " << i;
+    }
+
+    const auto data = read_binary_file(prefix + ".data");
+    ASSERT_EQ(data.size(), 2 * sizeof(int) + h_data.size() * sizeof(DataT));
+    EXPECT_EQ(read_at<int>(data, 0), ps.n_rows);
+    EXPECT_EQ(read_at<int>(data, sizeof(int)), ps.dim);
+    EXPECT_EQ(
+      std::memcmp(data.data() + 2 * sizeof(int), h_data.data(), data.size() - 2 * sizeof(int)), 0)
+      << "dataset contents";
+
+    std::vector<double> centroid(dim, 0.0);
+    for (uint64_t i = 0; i < n_rows; i++) {
+      for (uint64_t j = 0; j < dim; j++) {
+        centroid[j] += static_cast<double>(static_cast<float>(h_data[i * dim + j]));
+      }
+    }
+    for (auto& c : centroid) {
+      c /= static_cast<double>(n_rows);
+    }
+    auto sq_dist_to_centroid = [&](uint64_t row) {
+      double acc = 0.0;
+      for (uint64_t j = 0; j < dim; j++) {
+        const double d =
+          static_cast<double>(static_cast<float>(h_data[row * dim + j])) - centroid[j];
+        acc += d * d;
+      }
+      return acc;
+    };
+    double nearest = std::numeric_limits<double>::infinity();
+    for (uint64_t i = 0; i < n_rows; i++) {
+      nearest = std::min(nearest, sq_dist_to_centroid(i));
+    }
+    EXPECT_LE(sq_dist_to_centroid(start), nearest * (1.0 + 1e-4))
+      << "entry point " << start << " is not the row nearest the centroid";
+
+    // Sector-aligned disk index: one metadata sector, then nodes packed whole into 4 KiB sectors,
+    // each holding its vector, its degree and its adjacency list.
+    constexpr uint64_t kSector = 4096;
+    const auto disk            = read_binary_file(aligned_prefix + "_disk.index");
+    ASSERT_GE(disk.size(), kSector);
+    EXPECT_EQ(read_at<int>(disk, 0), 9) << "metadata entries";
+    EXPECT_EQ(read_at<int>(disk, sizeof(int)), 1);
+    auto meta = [&](int k) {
+      return read_at<uint64_t>(disk, 2 * sizeof(int) + k * sizeof(uint64_t));
+    };
+    const uint64_t node_len = (degree + 1) * sizeof(uint32_t) + dim * sizeof(DataT);
+    ASSERT_LE(node_len, kSector) << "this test only reads nodes that fit in one sector";
+    const uint64_t per_sector = kSector / node_len;
+    EXPECT_EQ(meta(0), n_rows);
+    EXPECT_EQ(meta(1), dim);
+    EXPECT_EQ(meta(2), start) << "both layouts must record the same entry point";
+    EXPECT_EQ(meta(3), node_len);
+    EXPECT_EQ(meta(4), per_sector);
+    EXPECT_EQ(meta(5), 0u);
+    EXPECT_EQ(meta(6), 0u);
+    EXPECT_EQ(meta(7), 0u);
+    const uint64_t n_sectors = (n_rows + per_sector - 1) / per_sector;
+    ASSERT_EQ(disk.size(), (n_sectors + 1) * kSector);
+    EXPECT_EQ(meta(8), disk.size()) << "recorded file size";
+    for (uint64_t i = 0; i < n_rows; i++) {
+      const size_t node = (1 + i / per_sector) * kSector + (i % per_sector) * node_len;
+      ASSERT_EQ(std::memcmp(disk.data() + node, h_data.data() + i * dim, dim * sizeof(DataT)), 0)
+        << "vector of row " << i;
+      const size_t nbrs = node + dim * sizeof(DataT);
+      ASSERT_EQ(read_at<uint32_t>(disk, nbrs), degree) << "degree of row " << i;
+      ASSERT_EQ(std::memcmp(disk.data() + nbrs + sizeof(uint32_t),
+                            h_graph.data() + i * degree,
+                            degree * sizeof(uint32_t)),
+                0)
+        << "adjacency of row " << i;
+    }
+    EXPECT_FALSE(std::filesystem::exists(aligned_prefix + ".data"))
+      << "the dataset was written although include_dataset was false";
+
+    auto short_graph = raft::make_device_matrix_view<const IdxT, int64_t>(
+      graph.data_handle(), ps.n_rows - 1, ps.graph_degree);
+    EXPECT_THROW(serialize(handle_, prefix, database_view, short_graph), raft::exception)
+      << "a graph with fewer rows than the dataset was accepted";
   }
 
   /** Builds the graph, then measures recall by searching it with CAGRA. */

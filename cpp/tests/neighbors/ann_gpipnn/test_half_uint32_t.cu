@@ -37,6 +37,7 @@ TEST_P(AnnGpipnnTestF16_U32, CosineRecall)
 // asserts is as exact here as it is on floats.
 TEST_P(AnnGpipnnTestF16_U32, CosineScaleInvariance) { this->testCosineScaleInvariance(); }
 TEST_P(AnnGpipnnTestF16_U32, Determinism) { this->testDeterminism(); }
+TEST_P(AnnGpipnnTestF16_U32, Serialize) { this->testSerialize(); }
 
 INSTANTIATE_TEST_CASE_P(AnnGpipnnTest, AnnGpipnnTestF16_U32, ::testing::ValuesIn(inputs));
 

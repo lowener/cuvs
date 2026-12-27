@@ -28,6 +28,7 @@ TEST_P(AnnGpipnnTestF_U32, CosineRecall)
 TEST_P(AnnGpipnnTestF_U32, UnsupportedMetricRejected) { this->testUnsupportedMetricRejected(); }
 TEST_P(AnnGpipnnTestF_U32, SelectKBoundEnforced) { this->testSelectKBoundEnforced(); }
 TEST_P(AnnGpipnnTestF_U32, Determinism) { this->testDeterminism(); }
+TEST_P(AnnGpipnnTestF_U32, Serialize) { this->testSerialize(); }
 
 INSTANTIATE_TEST_CASE_P(AnnGpipnnTest, AnnGpipnnTestF_U32, ::testing::ValuesIn(inputs));
 

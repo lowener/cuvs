@@ -14,6 +14,7 @@
 #include <raft/core/resources.hpp>
 
 #include <cstdint>
+#include <string>
 
 namespace CUVS_EXPORT cuvs {
 namespace neighbors {
@@ -225,6 +226,111 @@ void build_graph(raft::resources const& res,
                  const index_params& params,
                  raft::device_matrix_view<const uint8_t, int64_t, raft::row_major> dataset,
                  raft::device_matrix_view<uint32_t, int64_t, raft::row_major> graph);
+
+/**
+ * @}
+ */
+
+/**
+ * @defgroup gpipnn_cpp_serialize GPiPNN serialize functions
+ * @{
+ */
+
+/**
+ * @brief Save a GPiPNN graph to file.
+ *
+ * Writes the same files as `cuvs::neighbors::vamana::serialize`, which match the file format used
+ * by the DiskANN open-source repository, so the graph can be searched with DiskANN or another
+ * library that reads its format. GPiPNN has no medoid of its own, so the entry point recorded in
+ * the file is the row nearest the dataset's centroid, which is how DiskANN picks one.
+ *
+ * The graph is written to `file_prefix`, or to `file_prefix + "_disk.index"` when `sector_aligned`
+ * is set, in which case each node's vector is stored beside its adjacency list. The dataset, when
+ * included, is written to `file_prefix + ".data"`. GPiPNN does not quantize the dataset, so unlike
+ * Vamana no `_pq_compressed.bin` file is written.
+ *
+ * @code{.cpp}
+ *   namespace gpipnn = cuvs::neighbors::experimental::gpipnn;
+ *
+ *   gpipnn::index_params params;
+ *   auto graph = raft::make_device_matrix<uint32_t, int64_t>(res, n_rows, params.graph_degree);
+ *   gpipnn::build_graph(res, params, dataset, graph.view());
+ *
+ *   // create a string with a filepath
+ *   std::string file_prefix("/path/to/index/prefix");
+ *   gpipnn::serialize(res, file_prefix, dataset, raft::make_const_mdspan(graph.view()));
+ * @endcode
+ *
+ * @param[in] res raft resources
+ * @param[in] file_prefix prefix of path and name of index files
+ * @param[in] dataset row-major device matrix [n_rows, dim] the graph was built over
+ * @param[in] graph row-major device matrix [n_rows, graph_degree] produced by `build_graph`
+ * @param[in] include_dataset whether or not to serialize the dataset
+ * @param[in] sector_aligned whether output file should be aligned to disk sectors of 4096 bytes
+ */
+void serialize(raft::resources const& res,
+               const std::string& file_prefix,
+               raft::device_matrix_view<const float, int64_t, raft::row_major> dataset,
+               raft::device_matrix_view<const uint32_t, int64_t, raft::row_major> graph,
+               bool include_dataset = true,
+               bool sector_aligned  = false);
+
+/**
+ * @brief Save a GPiPNN graph built over a half `dataset` to file.
+ *
+ * See the float overload for the files written.
+ *
+ * @param[in] res raft resources
+ * @param[in] file_prefix prefix of path and name of index files
+ * @param[in] dataset row-major device matrix [n_rows, dim] the graph was built over
+ * @param[in] graph row-major device matrix [n_rows, graph_degree] produced by `build_graph`
+ * @param[in] include_dataset whether or not to serialize the dataset
+ * @param[in] sector_aligned whether output file should be aligned to disk sectors of 4096 bytes
+ */
+void serialize(raft::resources const& res,
+               const std::string& file_prefix,
+               raft::device_matrix_view<const half, int64_t, raft::row_major> dataset,
+               raft::device_matrix_view<const uint32_t, int64_t, raft::row_major> graph,
+               bool include_dataset = true,
+               bool sector_aligned  = false);
+
+/**
+ * @brief Save a GPiPNN graph built over an int8 `dataset` to file.
+ *
+ * See the float overload for the files written.
+ *
+ * @param[in] res raft resources
+ * @param[in] file_prefix prefix of path and name of index files
+ * @param[in] dataset row-major device matrix [n_rows, dim] the graph was built over
+ * @param[in] graph row-major device matrix [n_rows, graph_degree] produced by `build_graph`
+ * @param[in] include_dataset whether or not to serialize the dataset
+ * @param[in] sector_aligned whether output file should be aligned to disk sectors of 4096 bytes
+ */
+void serialize(raft::resources const& res,
+               const std::string& file_prefix,
+               raft::device_matrix_view<const int8_t, int64_t, raft::row_major> dataset,
+               raft::device_matrix_view<const uint32_t, int64_t, raft::row_major> graph,
+               bool include_dataset = true,
+               bool sector_aligned  = false);
+
+/**
+ * @brief Save a GPiPNN graph built over a uint8 `dataset` to file.
+ *
+ * See the float overload for the files written.
+ *
+ * @param[in] res raft resources
+ * @param[in] file_prefix prefix of path and name of index files
+ * @param[in] dataset row-major device matrix [n_rows, dim] the graph was built over
+ * @param[in] graph row-major device matrix [n_rows, graph_degree] produced by `build_graph`
+ * @param[in] include_dataset whether or not to serialize the dataset
+ * @param[in] sector_aligned whether output file should be aligned to disk sectors of 4096 bytes
+ */
+void serialize(raft::resources const& res,
+               const std::string& file_prefix,
+               raft::device_matrix_view<const uint8_t, int64_t, raft::row_major> dataset,
+               raft::device_matrix_view<const uint32_t, int64_t, raft::row_major> graph,
+               bool include_dataset = true,
+               bool sector_aligned  = false);
 
 /**
  * @}

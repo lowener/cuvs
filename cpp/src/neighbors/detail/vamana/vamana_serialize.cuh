@@ -123,18 +123,17 @@ void serialize_dataset(raft::resources const& res,
  *
  * @param[in] res the raft resource handle
  * @param[in] h_graph the host matrix representation of the VAMANA index
- * @param[in] dataset the raw dataset from which the VAMANA index is built
+ * @param[in] dataset row-major device matrix view of the raw dataset the graph is built over
  * @param[in] medoid the medoid
  * @param[out] output_writer the stream object for writing the output file
  *
  */
-template <typename T, typename IdxT, typename HostMatT>
-void serialize_sector_aligned(
-  raft::resources const& res,
-  const HostMatT& h_graph,
-  const cuvs::neighbors::device_padded_dataset_view<T, int64_t>& dataset,
-  const uint64_t medoid,
-  std::ostream& output_writer)
+template <typename T, typename IdxT, typename HostMatT, typename DatasetView>
+void serialize_sector_aligned(raft::resources const& res,
+                              const HostMatT& h_graph,
+                              DatasetView dataset,
+                              const uint64_t medoid,
+                              std::ostream& output_writer)
 {
   if constexpr (!std::is_same_v<IdxT, uint32_t>) {
     RAFT_FAIL("serialization is only implemented for uint32_t graph");
@@ -142,7 +141,7 @@ void serialize_sector_aligned(
 
   const uint64_t sector_len = 4096;
 
-  const uint64_t npts(dataset.n_rows()), ndims(dataset.dim());
+  const uint64_t npts(dataset.extent(0)), ndims(dataset.extent(1));
 
   // stats for metadata and logging
   uint32_t max_degree = 0;
@@ -172,8 +171,8 @@ void serialize_sector_aligned(
   auto h_data = raft::make_host_matrix<T, int64_t>(npts, ndims);
   raft::copy_matrix(h_data.data_handle(),
                     ndims,
-                    dataset.data_const_view().data_handle(),
-                    dataset.data_const_view().stride(0),
+                    dataset.data_handle(),
+                    dataset.stride(0),
                     ndims,
                     npts,
                     raft::resource::get_cuda_stream(res));
@@ -304,50 +303,22 @@ void serialize_sector_aligned(
 }
 
 /**
- * Save the index to file.
+ * Save the graph to file in the DiskANN in-memory index format.
  *
  * Experimental, both the API and the serialization format are subject to change.
  *
- * @param[in] res the raft resource handle
- * @param[in] file_name the path and name of the DiskAN index file generated
- * @param[in] index_ VAMANA index
- * @param[in] include_dataset whether to include the dataset in the serialized output
- * @param[in] sector_aligned whether to align output file to SSD sectors
+ * @param[in] h_graph the host matrix representation of the graph; a row ends at its first
+ *   `raft::upper_bound<IdxT>()` entry
+ * @param[in] start the node a search starts from
+ * @param[out] file_name the path for writing the output file
  *
  */
-
-template <typename T, typename IdxT>
-void serialize(raft::resources const& res,
-               const std::string& file_name,
-               const index<T, IdxT>& index_,
-               bool include_dataset,
-               bool sector_aligned)
+template <typename IdxT, typename HostMatT>
+void serialize_graph(const HostMatT& h_graph, uint32_t start, const std::string& file_name)
 {
-  auto d_graph = index_.graph();
-  auto h_graph = raft::make_host_matrix<IdxT, int64_t>(d_graph.extent(0), d_graph.extent(1));
-  raft::copy(res, h_graph.view(), d_graph);
-  raft::resource::sync_stream(res);
-
-  // if requested, write sector-aligned file and return
-  if (sector_aligned) {
-    // Write graph to disk index file with file name suffix according to DiskANN build_disk_index
-    const std::string index_file_name = file_name + "_disk.index";
-    cuvs::util::kvikio_ofstream index_of(index_file_name);
-
-    serialize_sector_aligned<T, IdxT>(
-      res, h_graph, index_.data(), static_cast<uint64_t>(index_.medoid()), index_of);
-    index_of.close();
-    RAFT_EXPECTS(index_of, "Error writing output %s", index_file_name.c_str());
-
-    if (include_dataset) { serialize_dataset<T>(res, &index_.data(), file_name + ".data"); }
-    serialize_dataset<uint8_t>(res, index_.quantized_data(), file_name + "_pq_compressed.bin");
-    return;
-  }
-
   // Compute graph metadata before opening the sequential KvikIO stream.
   uint32_t max_degree      = 0;
   size_t index_size        = 24;  // Starting metadata
-  uint32_t start           = static_cast<uint32_t>(index_.medoid());
   size_t num_frozen_points = 0;
   size_t total_edges       = 0;
   size_t num_sparse        = 0;
@@ -397,6 +368,53 @@ void serialize(raft::resources const& res,
 
   index_of.close();
   if (!index_of) { RAFT_FAIL("Error writing output %s", file_name.c_str()); }
+}
+
+/**
+ * Save the index to file.
+ *
+ * Experimental, both the API and the serialization format are subject to change.
+ *
+ * @param[in] res the raft resource handle
+ * @param[in] file_name the path and name of the DiskAN index file generated
+ * @param[in] index_ VAMANA index
+ * @param[in] include_dataset whether to include the dataset in the serialized output
+ * @param[in] sector_aligned whether to align output file to SSD sectors
+ *
+ */
+
+template <typename T, typename IdxT>
+void serialize(raft::resources const& res,
+               const std::string& file_name,
+               const index<T, IdxT>& index_,
+               bool include_dataset,
+               bool sector_aligned)
+{
+  auto d_graph = index_.graph();
+  auto h_graph = raft::make_host_matrix<IdxT, int64_t>(d_graph.extent(0), d_graph.extent(1));
+  raft::copy(res, h_graph.view(), d_graph);
+  raft::resource::sync_stream(res);
+
+  // if requested, write sector-aligned file and return
+  if (sector_aligned) {
+    // Write graph to disk index file with file name suffix according to DiskANN build_disk_index
+    const std::string index_file_name = file_name + "_disk.index";
+    cuvs::util::kvikio_ofstream index_of(index_file_name);
+
+    serialize_sector_aligned<T, IdxT>(res,
+                                      h_graph,
+                                      index_.data().data_const_view(),
+                                      static_cast<uint64_t>(index_.medoid()),
+                                      index_of);
+    index_of.close();
+    RAFT_EXPECTS(index_of, "Error writing output %s", index_file_name.c_str());
+
+    if (include_dataset) { serialize_dataset<T>(res, &index_.data(), file_name + ".data"); }
+    serialize_dataset<uint8_t>(res, index_.quantized_data(), file_name + "_pq_compressed.bin");
+    return;
+  }
+
+  serialize_graph<IdxT>(h_graph, static_cast<uint32_t>(index_.medoid()), file_name);
 
   if (include_dataset) { serialize_dataset<T>(res, &index_.data(), file_name + ".data"); }
 }

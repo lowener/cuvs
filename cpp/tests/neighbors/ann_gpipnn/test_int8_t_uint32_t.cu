@@ -34,6 +34,7 @@ TEST_P(AnnGpipnnTestI8_U32, CosineRecall)
   this->testGpipnn(cuvs::distance::DistanceType::CosineExpanded);
 }
 TEST_P(AnnGpipnnTestI8_U32, Determinism) { this->testDeterminism(); }
+TEST_P(AnnGpipnnTestI8_U32, Serialize) { this->testSerialize(); }
 
 INSTANTIATE_TEST_CASE_P(AnnGpipnnTest, AnnGpipnnTestI8_U32, ::testing::ValuesIn(inputs));
 
