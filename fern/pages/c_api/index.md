@@ -42,8 +42,8 @@ These pages are generated from the documented public headers in the cuVS source 
 
 ## Preprocessing
 
-- [Bbq](/api-reference/c-api-preprocessing-quantize-bbq)
 - [Binary](/api-reference/c-api-preprocessing-quantize-binary)
+- [OSQ](/api-reference/c-api-preprocessing-quantize-osq)
 - [PCA](/api-reference/c-api-preprocessing-pca)
 - [PQ](/api-reference/c-api-preprocessing-quantize-pq)
 - [Rabitq](/api-reference/c-api-preprocessing-quantize-rabitq)

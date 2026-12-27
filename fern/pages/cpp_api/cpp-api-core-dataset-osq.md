@@ -1,23 +1,23 @@
 ---
-slug: api-reference/cpp-api-core-dataset-bbq
+slug: api-reference/cpp-api-core-dataset-osq
 ---
 
-# Bbq
+# OSQ
 
-_Source header: `cuvs/core/dataset/bbq.hpp`_
+_Source header: `cuvs/core/dataset/osq.hpp`_
 
 ## Types
 
-<a id="bbq-encoding"></a>
-### bbq_encoding
+<a id="osq-encoding"></a>
+### osq_encoding
 
-The data of a BBQ dataset: the rows encoded in the layout of its quantizer.
+The data of an OSQ dataset: the rows encoded in the layout of its quantizer.
 
 It holds arrays for an owning dataset and spans for a view of it.
 
 ```cpp
 template <typename CodesT, typename VectorT, typename SumsT>
-struct bbq_encoding {
+struct osq_encoding {
   CodesT codes;
   VectorT lower_intervals;
   VectorT upper_intervals;
@@ -42,13 +42,13 @@ struct bbq_encoding {
 | `dequant_sum_delta` | `VectorT` | Per-row dequant_delta * quantized_component_sums. |
 | `row_norm` | `VectorT` | Per-row squared norm in the original (un-centered) vector space, \|\|x\|\|^2. |
 
-<a id="bbq-spec"></a>
-### bbq_spec
+<a id="osq-spec"></a>
+### osq_spec
 
-BBQ dataset specification: device-side, as the kernels read the codes in the device memory, with
+OSQ dataset specification: device-side, as the kernels read the codes in the device memory, with
 
-`float` per-row terms, as the kernels use. The manifest is the BBQ quantizer that produced the codes (the centroid is stored in the value type of the dataset), so the logical dimension never has to be guessed from the padded byte width of the encoded rows: the quantizer knows it.
+`float` per-row terms, as the kernels use. The manifest is the OSQ quantizer that produced the codes (the centroid is stored in the value type of the dataset), so the logical dimension never has to be guessed from the padded byte width of the encoded rows: the quantizer knows it.
 
 ```cpp
-struct bbq_spec;
+struct osq_spec;
 ```

@@ -65,16 +65,16 @@ public class CagraIndexBuilderIT extends CuVSTestCase {
   }
 
   @Test
-  public void fromBbqRejectsTwoQuantizersWithTheSameLayout() throws Throwable {
+  public void fromOsqRejectsTwoQuantizersWithTheSameLayout() throws Throwable {
     try (CuVSResources resources = CheckedCuVSResources.create()) {
       var builder = CagraIndex.newBuilder(resources);
       var failure =
           assertThrows(
               IllegalArgumentException.class,
               () ->
-                  builder.fromBbq(
-                      quantizer(BbqQuantizer.CodeLayout.PACKED_1B),
-                      quantizer(BbqQuantizer.CodeLayout.PACKED_1B)));
+                  builder.fromOsq(
+                      quantizer(OsqQuantizer.CodeLayout.PACKED_1B),
+                      quantizer(OsqQuantizer.CodeLayout.PACKED_1B)));
       assertTrue(failure.getMessage(), failure.getMessage().contains("PACKED_1B"));
       // The rejected call didn't use the builder up.
       builder.fromDataset(vectors);
@@ -82,16 +82,16 @@ public class CagraIndexBuilderIT extends CuVSTestCase {
   }
 
   @Test
-  public void fromBbqRejectsParametersForAnotherGraphBuildAlgorithm() throws Throwable {
+  public void fromOsqRejectsParametersForAnotherGraphBuildAlgorithm() throws Throwable {
     try (CuVSResources resources = CheckedCuVSResources.create()) {
-      var bbqBuilder =
-          CagraIndex.newBuilder(resources).fromBbq(quantizer(BbqQuantizer.CodeLayout.PACKED_1B));
+      var osqBuilder =
+          CagraIndex.newBuilder(resources).fromOsq(quantizer(OsqQuantizer.CodeLayout.PACKED_1B));
       var ivfPq =
           new CagraIndexParams.Builder()
               .withCagraGraphBuildAlgo(CagraGraphBuildAlgo.IVF_PQ)
               .build();
       var failure =
-          assertThrows(IllegalArgumentException.class, () -> bbqBuilder.withIndexParams(ivfPq));
+          assertThrows(IllegalArgumentException.class, () -> osqBuilder.withIndexParams(ivfPq));
       assertTrue(failure.getMessage(), failure.getMessage().contains("IVF_PQ"));
     }
   }
@@ -104,12 +104,12 @@ public class CagraIndexBuilderIT extends CuVSTestCase {
       datasetBuilder.withIndexParams(params);
       assertThrows(IllegalStateException.class, () -> datasetBuilder.withIndexParams(params));
 
-      var bbqBuilder =
-          CagraIndex.newBuilder(resources).fromBbq(quantizer(BbqQuantizer.CodeLayout.PACKED_1B));
+      var osqBuilder =
+          CagraIndex.newBuilder(resources).fromOsq(quantizer(OsqQuantizer.CodeLayout.PACKED_1B));
       var dense = fake(CuVSMatrix.class);
-      bbqBuilder.withDenseDataset(dense).withIndexParams(params);
-      assertThrows(IllegalStateException.class, () -> bbqBuilder.withDenseDataset(dense));
-      assertThrows(IllegalStateException.class, () -> bbqBuilder.withIndexParams(params));
+      osqBuilder.withDenseDataset(dense).withIndexParams(params);
+      assertThrows(IllegalStateException.class, () -> osqBuilder.withDenseDataset(dense));
+      assertThrows(IllegalStateException.class, () -> osqBuilder.withIndexParams(params));
 
       var serializedBuilder =
           CagraIndex.newBuilder(resources).fromSerialized(new ByteArrayInputStream(new byte[0]));
@@ -123,9 +123,9 @@ public class CagraIndexBuilderIT extends CuVSTestCase {
   }
 
   @Test
-  public void fromBbqTakesItsMetricFromTheQuantizers() throws Throwable {
+  public void fromOsqTakesItsMetricFromTheQuantizers() throws Throwable {
     try (CuVSResources resources = CheckedCuVSResources.create()) {
-      var quantizer = quantizer(BbqQuantizer.CodeLayout.PACKED_1B); // encoded for L2Expanded
+      var quantizer = quantizer(OsqQuantizer.CodeLayout.PACKED_1B); // encoded for L2Expanded
       var innerProduct =
           new CagraIndexParams.Builder().withMetric(CuvsDistanceType.InnerProduct).build();
       var failure =
@@ -133,13 +133,13 @@ public class CagraIndexBuilderIT extends CuVSTestCase {
               IllegalArgumentException.class,
               () ->
                   CagraIndex.newBuilder(resources)
-                      .fromBbq(quantizer)
+                      .fromOsq(quantizer)
                       .withIndexParams(innerProduct));
       assertTrue(failure.getMessage(), failure.getMessage().contains("InnerProduct"));
 
-      // AUTO_SELECT picks nn-descent for a BBQ dataset, so it is accepted.
+      // AUTO_SELECT picks nn-descent for an OSQ dataset, so it is accepted.
       CagraIndex.newBuilder(resources)
-          .fromBbq(quantizer)
+          .fromOsq(quantizer)
           .withIndexParams(
               new CagraIndexParams.Builder()
                   .withCagraGraphBuildAlgo(CagraGraphBuildAlgo.AUTO_SELECT)
@@ -204,12 +204,12 @@ public class CagraIndexBuilderIT extends CuVSTestCase {
   public void requiredInputsMustNotBeNull() throws Throwable {
     try (CuVSResources resources = CheckedCuVSResources.create()) {
       var matrix = fake(CuVSMatrix.class);
-      var quantizer = quantizer(BbqQuantizer.CodeLayout.PACKED_1B);
+      var quantizer = quantizer(OsqQuantizer.CodeLayout.PACKED_1B);
       var builder = CagraIndex.newBuilder(resources);
       assertThrows(NullPointerException.class, () -> builder.fromDataset((CuVSMatrix) null));
       assertThrows(NullPointerException.class, () -> builder.fromDataset((float[][]) null));
-      assertThrows(NullPointerException.class, () -> builder.fromBbq(null));
-      assertThrows(NullPointerException.class, () -> builder.fromBbq(quantizer, null));
+      assertThrows(NullPointerException.class, () -> builder.fromOsq(null));
+      assertThrows(NullPointerException.class, () -> builder.fromOsq(quantizer, null));
       assertThrows(NullPointerException.class, () -> builder.fromGraph(null, matrix, matrix));
       assertThrows(
           NullPointerException.class,
@@ -219,9 +219,9 @@ public class CagraIndexBuilderIT extends CuVSTestCase {
   }
 
   /** A quantizer whose matrices are never read, since the checks here fail before that. */
-  static BbqQuantizer quantizer(BbqQuantizer.CodeLayout layout) {
+  static OsqQuantizer quantizer(OsqQuantizer.CodeLayout layout) {
     CuVSMatrix component = fake(CuVSMatrix.class);
-    return new BbqQuantizer.Builder()
+    return new OsqQuantizer.Builder()
         .withCodes(component)
         .withLowerIntervals(component)
         .withUpperIntervals(component)

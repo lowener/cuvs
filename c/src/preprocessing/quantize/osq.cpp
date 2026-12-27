@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <cuvs/preprocessing/quantize/bbq.h>
-#include <cuvs/core/dataset/bbq.hpp>
+#include <cuvs/preprocessing/quantize/osq.h>
+#include <cuvs/core/dataset/osq.hpp>
 
 #include "../../core/exceptions.hpp"
 #include "../../core/interop.hpp"
@@ -25,11 +25,11 @@
 namespace {
 
 /**
- * What a quantizer view handle refers to: the caller's rows, encoded in one layout, read as a BBQ
- * dataset; `cuvsDatasetMakeBbqView` pairs two of them for an asymmetric distance.
+ * What a quantizer view handle refers to: the caller's rows, encoded in one layout, read as an OSQ
+ * dataset; `cuvsDatasetMakeOsqView` pairs two of them for an asymmetric distance.
  */
 template <typename T>
-using quantizer_view_handle_t = typename cuvs::device_bbq_dataset<T, int64_t>::const_view_type;
+using quantizer_view_handle_t = typename cuvs::device_osq_dataset<T, int64_t>::const_view_type;
 
 template <typename T>
 void destroy_quantizer_view(void* ptr)
@@ -40,19 +40,19 @@ void destroy_quantizer_view(void* ptr)
     cudaFree(const_cast<float*>(view->manifest_view().centroid_norm_sq.data_handle())));
 }
 
-auto to_cpp_layout(cuvsBbqCodeLayout_t layout)
-  -> cuvs::preprocessing::quantize::bbq::bbq_code_layout
+auto to_cpp_layout(cuvsOsqCodeLayout_t layout)
+  -> cuvs::preprocessing::quantize::osq::osq_code_layout
 {
-  using layout_t = cuvs::preprocessing::quantize::bbq::bbq_code_layout;
+  using layout_t = cuvs::preprocessing::quantize::osq::osq_code_layout;
   switch (layout) {
-    case CUVS_BBQ_CODE_LAYOUT_PACKED_1B: return layout_t::packed_1b;
-    case CUVS_BBQ_CODE_LAYOUT_TRANSPOSED_2B: return layout_t::transposed_2b;
-    case CUVS_BBQ_CODE_LAYOUT_TRANSPOSED_4B: return layout_t::transposed_4b;
-    case CUVS_BBQ_CODE_LAYOUT_PACKED_4B: return layout_t::packed_4b;
-    case CUVS_BBQ_CODE_LAYOUT_PACKED_7B: return layout_t::packed_7b;
-    case CUVS_BBQ_CODE_LAYOUT_PACKED_8B: return layout_t::packed_8b;
+    case CUVS_OSQ_CODE_LAYOUT_PACKED_1B: return layout_t::packed_1b;
+    case CUVS_OSQ_CODE_LAYOUT_TRANSPOSED_2B: return layout_t::transposed_2b;
+    case CUVS_OSQ_CODE_LAYOUT_TRANSPOSED_4B: return layout_t::transposed_4b;
+    case CUVS_OSQ_CODE_LAYOUT_PACKED_4B: return layout_t::packed_4b;
+    case CUVS_OSQ_CODE_LAYOUT_PACKED_7B: return layout_t::packed_7b;
+    case CUVS_OSQ_CODE_LAYOUT_PACKED_8B: return layout_t::packed_8b;
   }
-  RAFT_FAIL("Invalid BBQ code layout %d", static_cast<int>(layout));
+  RAFT_FAIL("Invalid OSQ code layout %d", static_cast<int>(layout));
 }
 
 template <typename T>
@@ -61,10 +61,10 @@ void destroy_owned(void* ptr)
   delete reinterpret_cast<T*>(ptr);
 }
 
-auto to_cpp_params(cuvsBbqQuantizerParams const& params)
-  -> cuvs::preprocessing::quantize::bbq::params
+auto to_cpp_params(cuvsOsqQuantizerParams const& params)
+  -> cuvs::preprocessing::quantize::osq::params
 {
-  return cuvs::preprocessing::quantize::bbq::params{
+  return cuvs::preprocessing::quantize::osq::params{
     to_cpp_layout(params.layout),
     static_cast<cuvs::distance::DistanceType>(params.metric),
     params.lambda,
@@ -88,18 +88,18 @@ auto float_dataset_from_dlpack(DLManagedTensor* dataset_tensor, const char* call
     dataset_tensor);
 }
 
-/** Centroid of a quantizer from cuvsBbqQuantizerBuild, or of a float32 quantizer view. */
-auto get_cpp_centroid_view(cuvsBbqQuantizer_t quantizer)
-  -> cuvs::preprocessing::quantize::bbq::quantizer_view<const float>
+/** Centroid of a quantizer from cuvsOsqQuantizerBuild, or of a float32 quantizer view. */
+auto get_cpp_centroid_view(cuvsOsqQuantizer_t quantizer)
+  -> cuvs::preprocessing::quantize::osq::quantizer_view<const float>
 {
   RAFT_EXPECTS(quantizer != nullptr && quantizer->addr != 0,
-               "cuvsBbqQuantizerTransform: null quantizer");
+               "cuvsOsqQuantizerTransform: null quantizer");
   RAFT_EXPECTS(quantizer->dtype.code == kDLFloat && quantizer->dtype.bits == 32,
-               "cuvsBbqQuantizerTransform: unsupported centroid dtype: code=%d, bits=%d",
+               "cuvsOsqQuantizerTransform: unsupported centroid dtype: code=%d, bits=%d",
                quantizer->dtype.code,
                quantizer->dtype.bits);
   if (quantizer->is_owning) {
-    return std::as_const(*reinterpret_cast<cuvs::preprocessing::quantize::bbq::quantizer<float>*>(
+    return std::as_const(*reinterpret_cast<cuvs::preprocessing::quantize::osq::quantizer<float>*>(
                            quantizer->addr))
       .view();
   }
@@ -117,7 +117,7 @@ auto make_cpp_quantizer_view(
   DLManagedTensor* dequant_delta_tensor,
   DLManagedTensor* dequant_sum_delta_tensor,
   DLManagedTensor* row_norm_tensor,
-  cuvsBbqCodeLayout_t c_layout,
+  cuvsOsqCodeLayout_t c_layout,
   cuvsDistanceType metric,
   raft::device_scalar_view<const float, int64_t> centroid_norm_sq)
   -> quantizer_view_handle_t<T>
@@ -141,16 +141,16 @@ auto make_cpp_quantizer_view(
 
   const auto n_rows = codes.extent(0);
   const auto dim    = static_cast<uint32_t>(centroid.extent(0));
-  RAFT_EXPECTS(n_rows > 0 && dim > 0, "cuvsBbqQuantizerCreateView: quantizer must not be empty");
+  RAFT_EXPECTS(n_rows > 0 && dim > 0, "cuvsOsqQuantizerCreateView: quantizer must not be empty");
   RAFT_EXPECTS(
     codes.extent(1) ==
-      static_cast<int64_t>(cuvs::preprocessing::quantize::bbq::get_encoded_row_length(dim, layout)),
-    "cuvsBbqQuantizerCreateView: code row length does not match the dimension and layout");
+      static_cast<int64_t>(cuvs::preprocessing::quantize::osq::get_encoded_row_length(dim, layout)),
+    "cuvsOsqQuantizerCreateView: code row length does not match the dimension and layout");
   RAFT_EXPECTS(
     lower.extent(0) == n_rows && upper.extent(0) == n_rows && corrections.extent(0) == n_rows &&
       sums.extent(0) == n_rows && delta.extent(0) == n_rows && sum_delta.extent(0) == n_rows &&
       row_norm.extent(0) == n_rows,
-    "cuvsBbqQuantizerCreateView: every correction vector must contain one value per row");
+    "cuvsOsqQuantizerCreateView: every correction vector must contain one value per row");
 
   return view_t{
     typename view_t::data_view_type{
@@ -161,7 +161,7 @@ auto make_cpp_quantizer_view(
 
 template <typename T>
 void make_and_bind_quantizer_view(
-  cuvsBbqQuantizer_t* output,
+  cuvsOsqQuantizer_t* output,
   DLDataType dtype,
   DLManagedTensor* codes,
   DLManagedTensor* lower_intervals,
@@ -172,7 +172,7 @@ void make_and_bind_quantizer_view(
   DLManagedTensor* dequant_delta,
   DLManagedTensor* dequant_sum_delta,
   DLManagedTensor* row_norm,
-  cuvsBbqCodeLayout_t layout,
+  cuvsOsqCodeLayout_t layout,
   cuvsDistanceType metric,
   float centroid_norm_sq)
 {
@@ -200,7 +200,7 @@ void make_and_bind_quantizer_view(
       metric,
       raft::make_device_scalar_view<const float, int64_t>(device_norm_sq)));
 
-    auto handle          = std::make_unique<cuvsBbqQuantizer>();
+    auto handle          = std::make_unique<cuvsOsqQuantizer>();
     handle->addr         = reinterpret_cast<uintptr_t>(view.release());
     handle->destroy_addr = &destroy_quantizer_view<T>;
     handle->dtype        = dtype;
@@ -214,7 +214,7 @@ void make_and_bind_quantizer_view(
 
 }  // namespace
 
-extern "C" cuvsError_t cuvsBbqQuantizerCreateView(
+extern "C" cuvsError_t cuvsOsqQuantizerCreateView(
   DLManagedTensor* codes,
   DLManagedTensor* lower_intervals,
   DLManagedTensor* upper_intervals,
@@ -224,19 +224,19 @@ extern "C" cuvsError_t cuvsBbqQuantizerCreateView(
   DLManagedTensor* dequant_delta,
   DLManagedTensor* dequant_sum_delta,
   DLManagedTensor* row_norm,
-  cuvsBbqCodeLayout_t layout,
+  cuvsOsqCodeLayout_t layout,
   cuvsDistanceType metric,
   float centroid_norm_sq,
-  cuvsBbqQuantizer_t* quantizer)
+  cuvsOsqQuantizer_t* quantizer)
 {
   return cuvs::core::translate_exceptions([=] {
-    RAFT_EXPECTS(quantizer != nullptr, "cuvsBbqQuantizerCreateView: null output");
+    RAFT_EXPECTS(quantizer != nullptr, "cuvsOsqQuantizerCreateView: null output");
     *quantizer = nullptr;
     RAFT_EXPECTS(codes != nullptr && lower_intervals != nullptr && upper_intervals != nullptr &&
                    additional_corrections != nullptr && quantized_component_sums != nullptr &&
                    centroid != nullptr && dequant_delta != nullptr &&
                    dequant_sum_delta != nullptr && row_norm != nullptr,
-                 "cuvsBbqQuantizerCreateView: null tensor");
+                 "cuvsOsqQuantizerCreateView: null tensor");
     auto dtype = centroid->dl_tensor.dtype;
     if (dtype.code == kDLFloat && dtype.bits == 32) {
       make_and_bind_quantizer_view<float>(quantizer,
@@ -299,43 +299,43 @@ extern "C" cuvsError_t cuvsBbqQuantizerCreateView(
                                             metric,
                                             centroid_norm_sq);
     } else {
-      RAFT_FAIL("cuvsBbqQuantizerCreateView: unsupported centroid dtype: code=%d, bits=%d",
+      RAFT_FAIL("cuvsOsqQuantizerCreateView: unsupported centroid dtype: code=%d, bits=%d",
                 dtype.code,
                 dtype.bits);
     }
   });
 }
 
-extern "C" cuvsError_t cuvsBbqQuantizerParamsCreate(cuvsBbqQuantizerParams_t* params)
+extern "C" cuvsError_t cuvsOsqQuantizerParamsCreate(cuvsOsqQuantizerParams_t* params)
 {
   return cuvs::core::translate_exceptions([=] {
-    RAFT_EXPECTS(params != nullptr, "cuvsBbqQuantizerParamsCreate: null output");
-    *params = new cuvsBbqQuantizerParams{
-      .layout = CUVS_BBQ_CODE_LAYOUT_PACKED_1B, .metric = L2Expanded, .lambda = 0.1f, .iters = 5};
+    RAFT_EXPECTS(params != nullptr, "cuvsOsqQuantizerParamsCreate: null output");
+    *params = new cuvsOsqQuantizerParams{
+      .layout = CUVS_OSQ_CODE_LAYOUT_PACKED_1B, .metric = L2Expanded, .lambda = 0.1f, .iters = 5};
   });
 }
 
-extern "C" cuvsError_t cuvsBbqQuantizerParamsDestroy(cuvsBbqQuantizerParams_t params)
+extern "C" cuvsError_t cuvsOsqQuantizerParamsDestroy(cuvsOsqQuantizerParams_t params)
 {
   return cuvs::core::translate_exceptions([=] { delete params; });
 }
 
-extern "C" cuvsError_t cuvsBbqQuantizerBuild(cuvsResources_t res,
+extern "C" cuvsError_t cuvsOsqQuantizerBuild(cuvsResources_t res,
                                              DLManagedTensor* dataset,
-                                             cuvsBbqQuantizer_t* quantizer)
+                                             cuvsOsqQuantizer_t* quantizer)
 {
   return cuvs::core::translate_exceptions([=] {
-    using quantizer_t = cuvs::preprocessing::quantize::bbq::quantizer<float>;
-    RAFT_EXPECTS(quantizer != nullptr, "cuvsBbqQuantizerBuild: null output");
+    using quantizer_t = cuvs::preprocessing::quantize::osq::quantizer<float>;
+    RAFT_EXPECTS(quantizer != nullptr, "cuvsOsqQuantizerBuild: null output");
     *quantizer = nullptr;
-    RAFT_EXPECTS(res != 0, "cuvsBbqQuantizerBuild: null resources handle");
+    RAFT_EXPECTS(res != 0, "cuvsOsqQuantizerBuild: null resources handle");
     auto* res_ptr          = reinterpret_cast<raft::resources*>(res);
-    const auto cpp_dataset = float_dataset_from_dlpack(dataset, "cuvsBbqQuantizerBuild");
+    const auto cpp_dataset = float_dataset_from_dlpack(dataset, "cuvsOsqQuantizerBuild");
     auto built =
       std::make_unique<quantizer_t>(*res_ptr, static_cast<uint32_t>(cpp_dataset.extent(1)));
-    cuvs::preprocessing::quantize::bbq::build(*res_ptr, cpp_dataset, built->view());
+    cuvs::preprocessing::quantize::osq::build(*res_ptr, cpp_dataset, built->view());
 
-    auto handle          = std::make_unique<cuvsBbqQuantizer>();
+    auto handle          = std::make_unique<cuvsOsqQuantizer>();
     handle->addr         = reinterpret_cast<uintptr_t>(built.release());
     handle->destroy_addr = &destroy_owned<quantizer_t>;
     handle->dtype        = DLDataType{kDLFloat, 32, 1};
@@ -344,24 +344,24 @@ extern "C" cuvsError_t cuvsBbqQuantizerBuild(cuvsResources_t res,
   });
 }
 
-extern "C" cuvsError_t cuvsBbqQuantizerTransform(cuvsResources_t res,
-                                                 cuvsBbqQuantizerParams_t params,
-                                                 cuvsBbqQuantizer_t quantizer,
+extern "C" cuvsError_t cuvsOsqQuantizerTransform(cuvsResources_t res,
+                                                 cuvsOsqQuantizerParams_t params,
+                                                 cuvsOsqQuantizer_t quantizer,
                                                  DLManagedTensor* dataset,
-                                                 cuvsDataset_t* bbq_dataset)
+                                                 cuvsDataset_t* osq_dataset)
 {
   return cuvs::core::translate_exceptions([=] {
-    using dataset_t = cuvs::device_bbq_dataset<float, int64_t>;
-    RAFT_EXPECTS(bbq_dataset != nullptr, "cuvsBbqQuantizerTransform: null output");
-    *bbq_dataset = nullptr;
-    RAFT_EXPECTS(params != nullptr, "cuvsBbqQuantizerTransform: null params");
-    RAFT_EXPECTS(res != 0, "cuvsBbqQuantizerTransform: null resources handle");
+    using dataset_t = cuvs::device_osq_dataset<float, int64_t>;
+    RAFT_EXPECTS(osq_dataset != nullptr, "cuvsOsqQuantizerTransform: null output");
+    *osq_dataset = nullptr;
+    RAFT_EXPECTS(params != nullptr, "cuvsOsqQuantizerTransform: null params");
+    RAFT_EXPECTS(res != 0, "cuvsOsqQuantizerTransform: null resources handle");
     auto* res_ptr            = reinterpret_cast<raft::resources*>(res);
     const auto cpp_params    = to_cpp_params(*params);
     const auto cpp_quantizer = get_cpp_centroid_view(quantizer);
-    const auto cpp_dataset   = float_dataset_from_dlpack(dataset, "cuvsBbqQuantizerTransform");
+    const auto cpp_dataset   = float_dataset_from_dlpack(dataset, "cuvsOsqQuantizerTransform");
     auto encoded =
-      std::make_unique<dataset_t>(cuvs::preprocessing::quantize::bbq::make_device_bbq_dataset(
+      std::make_unique<dataset_t>(cuvs::preprocessing::quantize::osq::make_device_osq_dataset(
         *res_ptr, cpp_params, cpp_dataset.extent(0), cpp_quantizer.dim()));
     const auto manifest = encoded->manifest_view();
     const auto stream   = raft::resource::get_cuda_stream(*res_ptr);
@@ -373,7 +373,7 @@ extern "C" cuvsError_t cuvsBbqQuantizerTransform(cuvsResources_t res,
                cpp_quantizer.centroid_norm_sq.data_handle(),
                1,
                stream);
-    cuvs::preprocessing::quantize::bbq::transform(
+    cuvs::preprocessing::quantize::osq::transform(
       *res_ptr, cpp_params, cpp_dataset, encoded->view());
 
     auto handle          = std::make_unique<cuvsDataset>();
@@ -381,13 +381,13 @@ extern "C" cuvsError_t cuvsBbqQuantizerTransform(cuvsResources_t res,
     handle->destroy_addr = &destroy_owned<dataset_t>;
     handle->dtype        = DLDataType{kDLFloat, 32, 1};
     handle->mem_type     = CUVS_DATASET_MEM_TYPE_DEVICE;
-    handle->layout       = CUVS_DATASET_LAYOUT_BBQ;
+    handle->layout       = CUVS_DATASET_LAYOUT_OSQ;
     handle->is_owning    = true;
-    *bbq_dataset         = handle.release();
+    *osq_dataset         = handle.release();
   });
 }
 
-extern "C" cuvsError_t cuvsBbqQuantizerDestroy(cuvsBbqQuantizer_t quantizer)
+extern "C" cuvsError_t cuvsOsqQuantizerDestroy(cuvsOsqQuantizer_t quantizer)
 {
   return cuvs::core::translate_exceptions([=] {
     if (quantizer == nullptr) { return; }

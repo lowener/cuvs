@@ -21,13 +21,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * CAGRA indices built from BBQ quantizers via {@link CagraIndex.Builder#fromBbq(BbqQuantizer)}.
+ * CAGRA indices built from OSQ quantizers via {@link CagraIndex.Builder#fromOsq(OsqQuantizer)}.
  *
- * <p>{@code gpuSearchBaselineWithoutBbq} is a control: the same search over a graph plain CAGRA
- * built from the same vectors. If it regresses alongside the BBQ case, look at the search
+ * <p>{@code gpuSearchBaselineWithoutOsq} is a control: the same search over a graph plain CAGRA
+ * built from the same vectors. If it regresses alongside the OSQ case, look at the search
  * parameters or the data before suspecting quantization.
  */
-public class CagraBbqIT extends CuVSTestCase {
+public class CagraOsqIT extends CuVSTestCase {
 
   private static final Logger log = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
@@ -73,7 +73,7 @@ public class CagraBbqIT extends CuVSTestCase {
         Quantizer quantizer = newQuantizer(resources)) {
       // Owned by the index once built, so it is not closed here.
       CuVSMatrix dense = newDenseDataset(resources);
-      try (CagraIndex index = bbqIndex(resources, quantizer, dense);
+      try (CagraIndex index = osqIndex(resources, quantizer, dense);
           CuVSMatrix queryVectors = CuVSMatrix.ofArray(queries)) {
         CagraQuery query =
             new CagraQuery.Builder(resources)
@@ -88,12 +88,12 @@ public class CagraBbqIT extends CuVSTestCase {
   }
 
   /**
-   * Plain CAGRA over the same vectors, as a reference point for the BBQ recall above. Both sides
+   * Plain CAGRA over the same vectors, as a reference point for the OSQ recall above. Both sides
    * run the same GPU search, so the difference between the two numbers is the cost of building the
    * graph from quantized codes.
    */
   @Test
-  public void gpuSearchBaselineWithoutBbq() throws Throwable {
+  public void gpuSearchBaselineWithoutOsq() throws Throwable {
     try (CuVSResources resources = CheckedCuVSResources.create()) {
       // Owned by the index once built, so it is not closed here.
       CuVSMatrix dense = newDenseDataset(resources);
@@ -116,15 +116,15 @@ public class CagraBbqIT extends CuVSTestCase {
   }
 
   /**
-   * Extracting the graph from a graph-only BBQ index, which is how cuvs-lucene consumes one: no
-   * dense dataset is attached, so this is the memory-efficient shape BBQ exists for, and nothing
-   * native dereferences the BBQ dataset view on this path.
+   * Extracting the graph from a graph-only OSQ index, which is how cuvs-lucene consumes one: no
+   * dense dataset is attached, so this is the memory-efficient shape OSQ exists for, and nothing
+   * native dereferences the OSQ dataset view on this path.
    */
   @Test
-  public void graphOnlyBbqBuildProducesUsableGraph() throws Throwable {
+  public void graphOnlyOsqBuildProducesUsableGraph() throws Throwable {
     try (CuVSResources resources = CheckedCuVSResources.create();
         Quantizer quantizer = newQuantizer(resources)) {
-      try (CagraIndex index = bbqIndex(resources, quantizer, null);
+      try (CagraIndex index = osqIndex(resources, quantizer, null);
           CuVSMatrix graph = index.getGraph()) {
         assertEquals("one adjacency row per vector", ROWS, graph.size());
         int degree = (int) graph.columns();
@@ -151,7 +151,7 @@ public class CagraBbqIT extends CuVSTestCase {
   }
 
   /**
-   * Without parameters a BBQ build uses the quantizers' metric, not the L2Expanded default of
+   * Without parameters an OSQ build uses the quantizers' metric, not the L2Expanded default of
    * {@link CagraIndexParams.Builder}: nn-descent requires its metric to match the quantizers', so
    * an inner-product quantizer only builds if the metric was carried over. The rest of the
    * parameters keep their defaults, which shows in the graph degree.
@@ -160,7 +160,7 @@ public class CagraBbqIT extends CuVSTestCase {
   public void buildsWithTheQuantizersMetricByDefault() throws Throwable {
     try (CuVSResources resources = CheckedCuVSResources.create();
         Quantizer quantizer = newQuantizer(resources, CuvsDistanceType.InnerProduct);
-        CagraIndex index = CagraIndex.newBuilder(resources).fromBbq(quantizer.quantizer()).build();
+        CagraIndex index = CagraIndex.newBuilder(resources).fromOsq(quantizer.quantizer()).build();
         CuVSMatrix graph = index.getGraph()) {
       assertEquals("one adjacency row per vector", ROWS, graph.size());
       assertEquals(
@@ -178,7 +178,7 @@ public class CagraBbqIT extends CuVSTestCase {
 
   /**
    * A dense dataset handed to the builder is owned by the resulting index, exactly as it is for a
-   * non-BBQ build, so closing the index releases it. Host matrices are arena-backed, which makes
+   * non-OSQ build, so closing the index releases it. Host matrices are arena-backed, which makes
    * the release observable: reads fail once the arena is gone.
    */
   @Test
@@ -192,7 +192,7 @@ public class CagraBbqIT extends CuVSTestCase {
         denseBuilder.addVector(row);
       }
       CuVSMatrix dense = denseBuilder.build();
-      try (CagraIndex index = bbqIndex(resources, quantizer, dense)) {
+      try (CagraIndex index = osqIndex(resources, quantizer, dense)) {
         assertNotNull("the dataset should be readable while the index is open", dense.getRow(0));
       }
       // The read, not getRow itself, is what validates the arena's scope.
@@ -217,7 +217,7 @@ public class CagraBbqIT extends CuVSTestCase {
           "omitting withCentroidNormSq should fail fast, like every other component does",
           RuntimeException.class,
           () ->
-              new BbqQuantizer.Builder()
+              new OsqQuantizer.Builder()
                   .withCodes(q.getCodes())
                   .withLowerIntervals(q.getLowerIntervals())
                   .withUpperIntervals(q.getUpperIntervals())
@@ -227,7 +227,7 @@ public class CagraBbqIT extends CuVSTestCase {
                   .withDequantDelta(q.getDequantDelta())
                   .withDequantSumDelta(q.getDequantSumDelta())
                   .withRowNorm(q.getRowNorm())
-                  .withLayout(BbqQuantizer.CodeLayout.PACKED_1B)
+                  .withLayout(OsqQuantizer.CodeLayout.PACKED_1B)
                   .withMetric(CuvsDistanceType.L2Expanded)
                   // withCentroidNormSq deliberately omitted
                   .build());
@@ -252,7 +252,7 @@ public class CagraBbqIT extends CuVSTestCase {
         CuVSMatrix dense = newDenseDataset(resources);
         try (CagraIndex index =
             CagraIndex.newBuilder(resources)
-                .fromBbq(first.quantizer(), second.quantizer())
+                .fromOsq(first.quantizer(), second.quantizer())
                 .withDenseDataset(dense)
                 .withIndexParams(params())
                 .build()) {
@@ -284,15 +284,15 @@ public class CagraBbqIT extends CuVSTestCase {
       assertThrows(
           "a build needs at least one representation",
           IllegalArgumentException.class,
-          () -> CagraIndex.newBuilder(resources).withBbqDataset().build());
+          () -> CagraIndex.newBuilder(resources).withOsqDataset().build());
       assertThrows(
           "three representations are more than the native side accepts",
           IllegalArgumentException.class,
-          () -> CagraIndex.newBuilder(resources).withBbqDataset(q, q, q).build());
+          () -> CagraIndex.newBuilder(resources).withOsqDataset(q, q, q).build());
       assertThrows(
           "a null representation should be caught before it reaches native code",
           NullPointerException.class,
-          () -> CagraIndex.newBuilder(resources).withBbqDataset(q, null).build());
+          () -> CagraIndex.newBuilder(resources).withOsqDataset(q, null).build());
     }
   }
 
@@ -308,7 +308,7 @@ public class CagraBbqIT extends CuVSTestCase {
       }
       try (CuVSMatrix hostRowNorm = hostBuilder.build()) {
         var withHostComponent =
-            new BbqQuantizer.Builder()
+            new OsqQuantizer.Builder()
                 .withCodes(q.getCodes())
                 .withLowerIntervals(q.getLowerIntervals())
                 .withUpperIntervals(q.getUpperIntervals())
@@ -318,13 +318,13 @@ public class CagraBbqIT extends CuVSTestCase {
                 .withDequantDelta(q.getDequantDelta())
                 .withDequantSumDelta(q.getDequantSumDelta())
                 .withRowNorm(hostRowNorm)
-                .withLayout(BbqQuantizer.CodeLayout.PACKED_1B)
+                .withLayout(OsqQuantizer.CodeLayout.PACKED_1B)
                 .withMetric(CuvsDistanceType.L2Expanded)
                 .withCentroidNormSq(q.getCentroidNormSq())
                 .build();
         var failure =
             assertThrows(
-                IllegalArgumentException.class, () -> bbqIndex(resources, withHostComponent, null));
+                IllegalArgumentException.class, () -> osqIndex(resources, withHostComponent, null));
         assertTrue(
             "the message should name the offending component, but was: " + failure.getMessage(),
             failure.getMessage().contains("rowNorm"));
@@ -337,7 +337,7 @@ public class CagraBbqIT extends CuVSTestCase {
   public void graphOnlyIndexCannotBeSearchedUntilADatasetIsAttached() throws Throwable {
     try (CuVSResources resources = CheckedCuVSResources.create();
         Quantizer quantizer = newQuantizer(resources)) {
-      try (CagraIndex index = bbqIndex(resources, quantizer, null);
+      try (CagraIndex index = osqIndex(resources, quantizer, null);
           CuVSMatrix queryVectors = CuVSMatrix.ofArray(queries)) {
         CagraQuery query =
             new CagraQuery.Builder(resources)
@@ -360,7 +360,7 @@ public class CagraBbqIT extends CuVSTestCase {
     try (CuVSResources resources = CheckedCuVSResources.create();
         Quantizer quantizer = newQuantizer(resources);
         CuVSMatrix dense = newDenseDataset(resources)) {
-      try (CagraIndex index = bbqIndex(resources, quantizer, null);
+      try (CagraIndex index = osqIndex(resources, quantizer, null);
           CuVSMatrix queryVectors = CuVSMatrix.ofArray(queries)) {
         try (CagraIndex.PaddedDatasetView padded = index.makePaddedDatasetView(dense)) {
           index.updateDataset(padded);
@@ -398,7 +398,7 @@ public class CagraBbqIT extends CuVSTestCase {
       }
       try (CuVSMatrix stridedCodes = codesBuilder.build()) {
         var withStridedCodes =
-            new BbqQuantizer.Builder()
+            new OsqQuantizer.Builder()
                 .withCodes(stridedCodes)
                 .withLowerIntervals(q.getLowerIntervals())
                 .withUpperIntervals(q.getUpperIntervals())
@@ -408,11 +408,11 @@ public class CagraBbqIT extends CuVSTestCase {
                 .withDequantDelta(q.getDequantDelta())
                 .withDequantSumDelta(q.getDequantSumDelta())
                 .withRowNorm(q.getRowNorm())
-                .withLayout(BbqQuantizer.CodeLayout.PACKED_1B)
+                .withLayout(OsqQuantizer.CodeLayout.PACKED_1B)
                 .withMetric(CuvsDistanceType.L2Expanded)
                 .withCentroidNormSq(q.getCentroidNormSq())
                 .build();
-        try (CagraIndex index = bbqIndex(resources, withStridedCodes, null);
+        try (CagraIndex index = osqIndex(resources, withStridedCodes, null);
             CuVSMatrix graph = index.getGraph()) {
           assertEquals("one adjacency row per vector", ROWS, graph.size());
         }
@@ -438,7 +438,7 @@ public class CagraBbqIT extends CuVSTestCase {
       }
       try (CuVSMatrix paddedCodes = paddedCodesBuilder.build()) {
         var padded =
-            new BbqQuantizer.Builder()
+            new OsqQuantizer.Builder()
                 .withCodes(paddedCodes)
                 .withLowerIntervals(q.getLowerIntervals())
                 .withUpperIntervals(q.getUpperIntervals())
@@ -448,7 +448,7 @@ public class CagraBbqIT extends CuVSTestCase {
                 .withDequantDelta(q.getDequantDelta())
                 .withDequantSumDelta(q.getDequantSumDelta())
                 .withRowNorm(q.getRowNorm())
-                .withLayout(BbqQuantizer.CodeLayout.PACKED_1B)
+                .withLayout(OsqQuantizer.CodeLayout.PACKED_1B)
                 .withMetric(CuvsDistanceType.L2Expanded)
                 .withCentroidNormSq(q.getCentroidNormSq())
                 .build();
@@ -458,7 +458,7 @@ public class CagraBbqIT extends CuVSTestCase {
                 IllegalArgumentException.class,
                 () ->
                     CagraIndex.newBuilder(resources)
-                        .fromBbq(padded)
+                        .fromOsq(padded)
                         .withIndexParams(
                             new CagraIndexParams.Builder()
                                 .withMetric(CuvsDistanceType.L2Expanded)
@@ -536,21 +536,21 @@ public class CagraBbqIT extends CuVSTestCase {
     return sum;
   }
 
-  private static CagraIndex bbqIndex(
+  private static CagraIndex osqIndex(
       CuVSResources resources, Quantizer quantizer, CuVSMatrix dataset) throws Throwable {
-    return bbqIndex(resources, quantizer.quantizer(), dataset);
+    return osqIndex(resources, quantizer.quantizer(), dataset);
   }
 
-  private static CagraIndex bbqIndex(
-      CuVSResources resources, BbqQuantizer quantizer, CuVSMatrix dataset) throws Throwable {
-    var builder = CagraIndex.newBuilder(resources).fromBbq(quantizer).withIndexParams(params());
+  private static CagraIndex osqIndex(
+      CuVSResources resources, OsqQuantizer quantizer, CuVSMatrix dataset) throws Throwable {
+    var builder = CagraIndex.newBuilder(resources).fromOsq(quantizer).withIndexParams(params());
     if (dataset != null) {
       builder.withDenseDataset(dataset);
     }
     return builder.build();
   }
 
-  /** The same graph shape for every build here, with and without BBQ. */
+  /** The same graph shape for every build here, with and without OSQ. */
   private static CagraIndexParams params() {
     return new CagraIndexParams.Builder()
         .withMetric(CuvsDistanceType.L2Expanded)
@@ -596,7 +596,7 @@ public class CagraBbqIT extends CuVSTestCase {
   }
 
   /** A quantizer plus the component matrices it was built from, closed together. */
-  private record Quantizer(BbqQuantizer quantizer, List<CuVSMatrix> matrices)
+  private record Quantizer(OsqQuantizer quantizer, List<CuVSMatrix> matrices)
       implements AutoCloseable {
     @Override
     public void close() {
@@ -605,9 +605,9 @@ public class CagraBbqIT extends CuVSTestCase {
   }
 
   /**
-   * Encodes {@link #dataset} as PACKED_1B BBQ codes and uploads every component to device memory.
+   * Encodes {@link #dataset} as PACKED_1B OSQ codes and uploads every component to device memory.
    *
-   * <p>This mirrors {@code cpp/src/preprocessing/quantize/detail/bbq_cpu_quantize.hpp} closely
+   * <p>This mirrors {@code cpp/src/preprocessing/quantize/detail/osq_cpu_quantize.hpp} closely
    * enough for the codes to describe the real data, which is what makes the end-to-end searches
    * below meaningful. It deliberately skips that file's {@code optimize_intervals} MSE refinement
    * and keeps the initial grid estimate: the graph only has to be good, not optimal, because both
@@ -628,7 +628,7 @@ public class CagraBbqIT extends CuVSTestCase {
     }
     return upload(
         resources,
-        BbqQuantizer.CodeLayout.PACKED_1B,
+        OsqQuantizer.CodeLayout.PACKED_1B,
         oneBit.codes(),
         oneBit.sums(),
         delta,
@@ -657,7 +657,7 @@ public class CagraBbqIT extends CuVSTestCase {
       sumDelta[i] = delta[i] * sums[i];
     }
     return upload(
-        resources, BbqQuantizer.CodeLayout.TRANSPOSED_2B, codes, sums, delta, sumDelta, oneBit);
+        resources, OsqQuantizer.CodeLayout.TRANSPOSED_2B, codes, sums, delta, sumDelta, oneBit);
   }
 
   /** The host-side result of {@link #encodeOneBit(CuvsDistanceType)}. */
@@ -742,7 +742,7 @@ public class CagraBbqIT extends CuVSTestCase {
   /** Uploads one encoding to device memory; the components that don't depend on it come shared. */
   private static Quantizer upload(
       CuVSResources resources,
-      BbqQuantizer.CodeLayout layout,
+      OsqQuantizer.CodeLayout layout,
       byte[][] codes,
       int[] sums,
       float[] delta,
@@ -755,8 +755,8 @@ public class CagraBbqIT extends CuVSTestCase {
       codesBuilder.addVector(row);
     }
 
-    BbqQuantizer quantizer =
-        new BbqQuantizer.Builder()
+    OsqQuantizer quantizer =
+        new OsqQuantizer.Builder()
             .withCodes(track(owned, codesBuilder.build()))
             .withLowerIntervals(track(owned, deviceVector(resources, shared.lower())))
             .withUpperIntervals(track(owned, deviceVector(resources, shared.upper())))
@@ -782,7 +782,7 @@ public class CagraBbqIT extends CuVSTestCase {
     return matrix;
   }
 
-  /** One value per row, which the BBQ view reads as a length-ROWS vector. */
+  /** One value per row, which the OSQ view reads as a length-ROWS vector. */
   private static CuVSMatrix deviceVector(CuVSResources resources, float[] values) {
     var builder = CuVSMatrix.deviceBuilder(resources, values.length, 1, CuVSMatrix.DataType.FLOAT);
     for (float value : values) {

@@ -24,8 +24,8 @@
 
 #include <cuvs/core/bitmap.hpp>
 #include <cuvs/core/bitset.hpp>
-#include <cuvs/core/dataset/bbq.hpp>
 #include <cuvs/core/dataset/dense.hpp>
+#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/core/dataset/vpq.hpp>
 #include <cuvs/core/export.hpp>
 #include <raft/core/detail/macros.hpp>
@@ -322,7 +322,7 @@ template <typename T, typename IdxT, typename MathT = T>
 using device_vpq_dataset = cuvs::device_vpq_dataset<T, IdxT, MathT>;
 template <typename T, typename IdxT, typename MathT = T>
 using host_vpq_dataset = cuvs::host_vpq_dataset<T, IdxT, MathT>;
-using cuvs::device_bbq_dataset;
+using cuvs::device_osq_dataset;
 
 /* The read-only views are the const views of the owning types. */
 template <typename T, typename IdxT>
@@ -338,7 +338,7 @@ using device_vpq_dataset_view = typename device_vpq_dataset<T, IdxT, MathT>::con
 template <typename T, typename IdxT, typename MathT = T>
 using host_vpq_dataset_view = typename host_vpq_dataset<T, IdxT, MathT>::const_view_type;
 template <typename T, typename IdxT>
-using device_bbq_dataset_view = typename device_bbq_dataset<T, IdxT>::const_view_type;
+using device_osq_dataset_view = typename device_osq_dataset<T, IdxT>::const_view_type;
 
 // Maps a dataset view type to its owning (allocating) dataset counterpart.
 // Used by serialize/deserialize to type the out_dataset output parameter;
@@ -376,7 +376,7 @@ enum class dataset_view_kind {
   standard,
   vpq_f16,
   vpq_f32,
-  bbq,
+  osq,
 };
 
 /** Primary template returns `unknown` so traits safely return `false` for non-dataset-view types.
@@ -424,8 +424,8 @@ struct dataset_view_kind_of<DatasetT<DataT, IdxT, vpq_spec<MathT, BookPolicy, Co
 };
 
 template <template <typename, typename, typename> class DatasetT, typename DataT, typename IdxT>
-struct dataset_view_kind_of<DatasetT<DataT, IdxT, bbq_spec>> {
-  static constexpr dataset_view_kind value = dataset_view_kind::bbq;
+struct dataset_view_kind_of<DatasetT<DataT, IdxT, osq_spec>> {
+  static constexpr dataset_view_kind value = dataset_view_kind::osq;
 };
 
 template <typename V>
@@ -548,16 +548,16 @@ inline constexpr bool is_vpq_dataset_view_v =
   is_device_vpq_dataset_view_v<V> || is_host_vpq_dataset_view_v<V>;
 
 template <typename V>
-inline constexpr bool is_device_bbq_dataset_view_v =
-  dataset_view_kind_v<V> == dataset_view_kind::bbq && dataset_view_is_device_accessible_v<V>;
+inline constexpr bool is_device_osq_dataset_view_v =
+  dataset_view_kind_v<V> == dataset_view_kind::osq && dataset_view_is_device_accessible_v<V>;
 
 template <typename V>
-inline constexpr bool is_host_bbq_dataset_view_v =
-  dataset_view_kind_v<V> == dataset_view_kind::bbq && !dataset_view_is_device_accessible_v<V>;
+inline constexpr bool is_host_osq_dataset_view_v =
+  dataset_view_kind_v<V> == dataset_view_kind::osq && !dataset_view_is_device_accessible_v<V>;
 
 template <typename V>
-inline constexpr bool is_bbq_dataset_view_v =
-  is_device_bbq_dataset_view_v<V> || is_host_bbq_dataset_view_v<V>;
+inline constexpr bool is_osq_dataset_view_v =
+  is_device_osq_dataset_view_v<V> || is_host_osq_dataset_view_v<V>;
 
 /** True for any device-resident dataset view. */
 template <typename V>

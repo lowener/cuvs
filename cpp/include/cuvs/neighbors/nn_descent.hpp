@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include <cuvs/core/dataset/bbq.hpp>
+#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/neighbors/common.hpp>
 
 #include <raft/core/device_mdspan.hpp>
@@ -530,7 +530,7 @@ auto build(raft::resources const& res,
              std::nullopt) -> cuvs::neighbors::nn_descent::index<uint32_t>;
 
 /**
- * @brief Build an NN-Descent index directly from a device-resident BBQ dataset, optionally against
+ * @brief Build an NN-Descent index directly from a device-resident OSQ dataset, optionally against
  * a second, wider encoding of the same rows.
  *
  * Without @p dataset_query, symmetric compressed-code distances between the codes of @p dataset
@@ -545,55 +545,55 @@ auto build(raft::resources const& res,
  *
  * @param res raft resources
  * @param params NN-Descent build parameters
- * @param dataset BBQ codes and correction terms read on the document side, in device memory
- * @param dataset_query optional BBQ codes and correction terms read on the query side, in device
+ * @param dataset OSQ codes and correction terms read on the document side, in device memory
+ * @param dataset_query optional OSQ codes and correction terms read on the query side, in device
  * memory
  * @param graph optional caller-owned host graph
  * @return index containing the all-neighbors graph
  */
 auto build(raft::resources const& res,
            index_params const& params,
-           cuvs::neighbors::device_bbq_dataset_view<float, int64_t> dataset,
-           std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> dataset_query =
+           cuvs::neighbors::device_osq_dataset_view<float, int64_t> dataset,
+           std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> dataset_query =
              std::nullopt,
            std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph =
              std::nullopt) -> cuvs::neighbors::nn_descent::index<uint32_t>;
 /**
  * @copydoc build(raft::resources const& res, index_params const& params,
- * cuvs::neighbors::device_bbq_dataset_view<float, int64_t> dataset,
- * std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> dataset_query,
+ * cuvs::neighbors::device_osq_dataset_view<float, int64_t> dataset,
+ * std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> dataset_query,
  * std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph)
  */
 auto build(raft::resources const& res,
            index_params const& params,
-           cuvs::neighbors::device_bbq_dataset_view<half, int64_t> dataset,
-           std::optional<cuvs::neighbors::device_bbq_dataset_view<half, int64_t>> dataset_query =
+           cuvs::neighbors::device_osq_dataset_view<half, int64_t> dataset,
+           std::optional<cuvs::neighbors::device_osq_dataset_view<half, int64_t>> dataset_query =
              std::nullopt,
            std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph =
              std::nullopt) -> cuvs::neighbors::nn_descent::index<uint32_t>;
 /**
  * @copydoc build(raft::resources const& res, index_params const& params,
- * cuvs::neighbors::device_bbq_dataset_view<float, int64_t> dataset,
- * std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> dataset_query,
+ * cuvs::neighbors::device_osq_dataset_view<float, int64_t> dataset,
+ * std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> dataset_query,
  * std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph)
  */
 auto build(raft::resources const& res,
            index_params const& params,
-           cuvs::neighbors::device_bbq_dataset_view<int8_t, int64_t> dataset,
-           std::optional<cuvs::neighbors::device_bbq_dataset_view<int8_t, int64_t>> dataset_query =
+           cuvs::neighbors::device_osq_dataset_view<int8_t, int64_t> dataset,
+           std::optional<cuvs::neighbors::device_osq_dataset_view<int8_t, int64_t>> dataset_query =
              std::nullopt,
            std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph =
              std::nullopt) -> cuvs::neighbors::nn_descent::index<uint32_t>;
 /**
  * @copydoc build(raft::resources const& res, index_params const& params,
- * cuvs::neighbors::device_bbq_dataset_view<float, int64_t> dataset,
- * std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> dataset_query,
+ * cuvs::neighbors::device_osq_dataset_view<float, int64_t> dataset,
+ * std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> dataset_query,
  * std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph)
  */
 auto build(raft::resources const& res,
            index_params const& params,
-           cuvs::neighbors::device_bbq_dataset_view<uint8_t, int64_t> dataset,
-           std::optional<cuvs::neighbors::device_bbq_dataset_view<uint8_t, int64_t>> dataset_query =
+           cuvs::neighbors::device_osq_dataset_view<uint8_t, int64_t> dataset,
+           std::optional<cuvs::neighbors::device_osq_dataset_view<uint8_t, int64_t>> dataset_query =
              std::nullopt,
            std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph =
              std::nullopt) -> cuvs::neighbors::nn_descent::index<uint32_t>;

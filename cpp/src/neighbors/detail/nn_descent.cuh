@@ -12,8 +12,8 @@
 
 #include "../../core/nvtx.hpp"
 #include "../../core/omp_wrapper.hpp"
-#include "../../preprocessing/quantize/detail/bbq_distance.cuh"
-#include <cuvs/core/dataset/bbq.hpp>
+#include "../../preprocessing/quantize/detail/osq_distance.cuh"
+#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/distance/distance.hpp>
 #include <cuvs/neighbors/nn_descent.hpp>
 
@@ -52,9 +52,9 @@
 
 namespace cuvs::neighbors::nn_descent::detail {
 
-using cuvs::preprocessing::quantize::bbq::bbq_code_layout;
-using cuvs::preprocessing::quantize::bbq::quantizer_view;
-using cuvs::preprocessing::quantize::bbq::detail::bbq_encoding_view_t;
+using cuvs::preprocessing::quantize::osq::osq_code_layout;
+using cuvs::preprocessing::quantize::osq::quantizer_view;
+using cuvs::preprocessing::quantize::osq::detail::osq_encoding_view_t;
 
 template <typename Index_t>
 struct ResultItem;
@@ -446,7 +446,7 @@ __device__ ResultItem<Index_t> get_min_item(const Index_t id,
 
   // neighbs_size defaults to the full width, so existing (dense/calculate_metric-based) callers
   // that pre-fill `distances` out to MAX_NUM_BI_SAMPLES are unaffected. Callers that don't pre-fill
-  // (e.g. the BBQ SIMT kernel, which only ever writes real cells) pass the real list size instead,
+  // (e.g. the OSQ SIMT kernel, which only ever writes real cells) pass the real list size instead,
   // so out-of-range entries just never get read -- cheaper than a separate fill pass.
   if (idx[0] < neighbs_size && neighbs[idx[0]] != id) {
     dist[0] = find_in_row ? distances[idx_in_list * stride + lane_id]
@@ -1152,17 +1152,17 @@ __launch_bounds__(BLOCK_SIZE)
 #endif
 }
 // --------------------------------------------------------------------------
-// BBQ local-join kernels
+// OSQ local-join kernels
 // Quantized-code joins: SIMT (popc / dp4a) and int4 tensor core (u4 wmma).
 // --------------------------------------------------------------------------
 
 // The code promotion, the dequant factors and the raw-dot-product-to-distance conversion live
-// next to the code inner products in bbq_distance.cuh, so the CAGRA graph sort ranks by the same
+// next to the code inner products in osq_distance.cuh, so the CAGRA graph sort ranks by the same
 // distance these kernels build the lists with.
-using cuvs::preprocessing::quantize::bbq::detail::bbq_calculate_metric;
-using cuvs::preprocessing::quantize::bbq::detail::bbq_dequant_factors;
-using cuvs::preprocessing::quantize::bbq::detail::get_dequant_factors;
-using cuvs::preprocessing::quantize::bbq::detail::packed_1b_to_4b;
+using cuvs::preprocessing::quantize::osq::detail::get_dequant_factors;
+using cuvs::preprocessing::quantize::osq::detail::osq_calculate_metric;
+using cuvs::preprocessing::quantize::osq::detail::osq_dequant_factors;
+using cuvs::preprocessing::quantize::osq::detail::packed_1b_to_4b;
 
 // Stages one K-tile of `count` neighbor rows into SMEM. Shared skeleton: one warp per row,
 // lanes strided along native uint32 words, last-tile zero-pad so compute reads a full tile.
@@ -1171,7 +1171,7 @@ using cuvs::preprocessing::quantize::bbq::detail::packed_1b_to_4b;
 // stage_promoted_tile expands packed_1b to u4 for int4 MMA (packed_4b is a plain copy).
 template <int Planes, int RowStride, typename Index_t>
 __device__ __forceinline__ void stage_tile_simt(uint8_t (*dst)[RowStride],
-                                                const bbq_encoding_view_t& encoding,
+                                                const osq_encoding_view_t& encoding,
                                                 const Index_t* neighbors,
                                                 const int count,
                                                 const size_t base,
@@ -1206,24 +1206,24 @@ __device__ __forceinline__ void stage_tile_simt(uint8_t (*dst)[RowStride],
 }
 
 // `native_row_bytes` is the layout's own encoded row length. One native tile is
-// RowStride-independent: BBQ_ROW_BYTES / expansion native bytes promote to exactly BBQ_ROW_BYTES
+// RowStride-independent: OSQ_ROW_BYTES / expansion native bytes promote to exactly OSQ_ROW_BYTES
 // promoted bytes, so a single n_tiles drives every operand regardless of how compact each one's
 // on-disk format is.
-template <bbq_code_layout Layout, int TileBytes, int RowStride, typename Index_t>
+template <osq_code_layout Layout, int TileBytes, int RowStride, typename Index_t>
 __device__ __forceinline__ void stage_promoted_tile(uint8_t (*dst)[RowStride],
-                                                    const bbq_encoding_view_t& encoding,
+                                                    const osq_encoding_view_t& encoding,
                                                     const Index_t* neighbors,
                                                     const int count,
                                                     const int step,
                                                     const int native_row_bytes)
 {
-  static_assert(Layout == bbq_code_layout::packed_1b || Layout == bbq_code_layout::packed_4b,
+  static_assert(Layout == osq_code_layout::packed_1b || Layout == osq_code_layout::packed_4b,
                 "int4 MMA path supports packed_1b (1b), packed_4b (4b)");
   // A u4 MMA fragment needs 4 bits per value, so a layout storing `bits` bits per value expands
   // one native word into 4/bits promoted words. packed_4b is the identity case (a plain word
   // copy), which is why the symmetric kernel needs no separate "no promotion" path -- and why a
   // promoted query works exactly like a promoted document.
-  constexpr int expansion       = Layout == bbq_code_layout::packed_1b ? 4 : 1;
+  constexpr int expansion       = Layout == osq_code_layout::packed_1b ? 4 : 1;
   constexpr int native_tile     = TileBytes / expansion;
   constexpr int native_tile_u32 = native_tile / 4;
   // packed_4b's native tile is 32 u32s (one per thread). packed_1b's is 8, so a warp-per-row
@@ -1260,7 +1260,7 @@ __device__ __forceinline__ void stage_promoted_tile(uint8_t (*dst)[RowStride],
 }
 
 // Stages this block's new/old neighbour lists into shared memory and drops duplicates. Identical
-// in the SIMT and wmma BBQ kernels, so it lives here rather than twice. The caller keeps the
+// in the SIMT and wmma OSQ kernels, so it lives here rather than twice. The caller keeps the
 // `if (!new_size) return;` early-out, which has to stay at kernel scope.
 template <typename Index_t>
 __device__ __forceinline__ void stage_neighbor_lists(Index_t* new_neighbors,
@@ -1299,22 +1299,22 @@ __device__ __forceinline__ void stage_neighbor_lists(Index_t* new_neighbors,
   old_size = old_size2.x + s_unique_counter[1];
 }
 
-template <bbq_code_layout DocumentLayout,
-          bbq_code_layout QueryLayout,
+template <osq_code_layout DocumentLayout,
+          osq_code_layout QueryLayout,
           typename DataT,
           typename Index_t,
           typename ID_t = InternalID_t<Index_t>,
           typename DistEpilogue_t>
 RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
-  local_join_kernel_bbq_simt(const Index_t* graph_new,
+  local_join_kernel_osq_simt(const Index_t* graph_new,
                              const Index_t* rev_graph_new,
                              const int2* sizes_new,
                              const Index_t* graph_old,
                              const Index_t* rev_graph_old,
                              const int2* sizes_old,
                              const int width,
-                             bbq_encoding_view_t dataset_document,
-                             bbq_encoding_view_t dataset_query,
+                             osq_encoding_view_t dataset_document,
+                             osq_encoding_view_t dataset_query,
                              quantizer_view<const DataT> quantizer,
                              ID_t* graph,
                              DistData_t* dists,
@@ -1323,9 +1323,9 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
                              DistEpilogue_t dist_epilogue)
 {
   constexpr int document_planes =
-    cuvs::preprocessing::quantize::bbq::detail::get_code_planes(DocumentLayout);
+    cuvs::preprocessing::quantize::osq::detail::get_code_planes(DocumentLayout);
   constexpr int query_planes =
-    cuvs::preprocessing::quantize::bbq::detail::get_code_planes(QueryLayout);
+    cuvs::preprocessing::quantize::osq::detail::get_code_planes(QueryLayout);
 
   // Both operands are tiled at the same per-plane tile so each step covers the same dimension
   // range on both sides. QUERY_ROW_BYTES fixes the query row width; the document row width then
@@ -1344,18 +1344,18 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
   constexpr bool SelfJoin = (DocumentLayout == QueryLayout);
 
   constexpr int QUERY_ROW_BYTES = 128;
-  constexpr int BBQ_PAD         = alignof(uint32_t);
+  constexpr int OSQ_PAD         = alignof(uint32_t);
   // The document buffer is normally only the A operand (one row broadcast across a warp), so it
   // needs no bank-conflict pad. Under SelfJoin it doubles as the B operand in phase 1 (32
   // consecutive columns at one byte offset), so it needs the same skew the query buffer gets.
-  constexpr int DOC_PAD = SelfJoin ? BBQ_PAD : 0;
-  static_assert((QUERY_ROW_BYTES + BBQ_PAD) % alignof(uint32_t) == 0);
+  constexpr int DOC_PAD = SelfJoin ? OSQ_PAD : 0;
+  static_assert((QUERY_ROW_BYTES + OSQ_PAD) % alignof(uint32_t) == 0);
 
   __shared__ int s_list[MAX_NUM_BI_SAMPLES * 2];
   __shared__ __align__(alignof(uint32_t)) uint8_t
     s_doc_vec[MAX_NUM_BI_SAMPLES][QUERY_ROW_BYTES / query_planes * document_planes + DOC_PAD];
   __shared__ __align__(alignof(uint32_t))
-    uint8_t s_query_vec[MAX_NUM_BI_SAMPLES][QUERY_ROW_BYTES + BBQ_PAD];
+    uint8_t s_query_vec[MAX_NUM_BI_SAMPLES][QUERY_ROW_BYTES + OSQ_PAD];
   // Holds the final (post-metric, post-epilogue) float distance per cell
   __shared__ DistData_t s_distances[MAX_NUM_BI_SAMPLES * SKEWED_MAX_NUM_BI_SAMPLES];
   __shared__ int s_unique_counter[2];
@@ -1364,7 +1364,7 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
   // and never restaged. At a given accumulation step, up to MAX_NUM_BI_SAMPLES threads share the
   // same row (see the pair_idx assignment below), so caching avoids up to 64x redundant scattered
   // global reads
-  __shared__ bbq_dequant_factors s_document_factors[MAX_NUM_BI_SAMPLES];
+  __shared__ osq_dequant_factors s_document_factors[MAX_NUM_BI_SAMPLES];
 
   if (threadIdx.x == 0) {
     s_unique_counter[0] = 0;
@@ -1413,11 +1413,11 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
   // (packed_7b/packed_8b) are `dim` bytes in one plane, and would read 1/8 of each row.
   const int plane_bytes =
     static_cast<int>(
-      cuvs::preprocessing::quantize::bbq::detail::get_encoded_row_length(dataset_document)) /
+      cuvs::preprocessing::quantize::osq::detail::get_encoded_row_length(dataset_document)) /
     document_planes;
   assert(plane_bytes ==
          static_cast<int>(
-           cuvs::preprocessing::quantize::bbq::detail::get_encoded_row_length(dataset_query)) /
+           cuvs::preprocessing::quantize::osq::detail::get_encoded_row_length(dataset_query)) /
            query_planes);
   constexpr int query_plane_tile = QUERY_ROW_BYTES / query_planes;
   constexpr int plane_tile       = query_plane_tile;
@@ -1446,7 +1446,7 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
   // Every thread's column is invariant across its pairs_per_thread iterations, so fetch it once
   // here and reuse the register copy in both phases' store loops below instead of a shared array.
   const int my_col = tx % MAX_NUM_BI_SAMPLES;
-  bbq_dequant_factors my_col_factors{};
+  osq_dequant_factors my_col_factors{};
   if (my_col < new_size) {
     my_col_factors = get_dequant_factors(dataset_query, new_neighbors[my_col]);
   }
@@ -1475,7 +1475,7 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
     // so the document buffer already holds exactly what the query buffer would: skip the load
     // and point the B operand at s_doc_vec.
     if constexpr (!SelfJoin) {
-      stage_tile_simt<query_planes, QUERY_ROW_BYTES + BBQ_PAD>(s_query_vec,
+      stage_tile_simt<query_planes, QUERY_ROW_BYTES + OSQ_PAD>(s_query_vec,
                                                                dataset_query,
                                                                new_neighbors,
                                                                new_size,
@@ -1503,7 +1503,7 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
       } else {
         row_b = s_query_vec[col];
       }
-      acc[k] += cuvs::preprocessing::quantize::bbq::detail::code_inner_product(
+      acc[k] += cuvs::preprocessing::quantize::osq::detail::code_inner_product(
         s_doc_vec[row], DocumentLayout, row_b, QueryLayout, doc_row_bytes);
     }
     __syncthreads();
@@ -1519,7 +1519,7 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
     // visit idx_in_list < new_size, so the cell is never read either way.
     if (row >= new_size || col >= new_size) continue;
     s_distances[row * SKEWED_MAX_NUM_BI_SAMPLES + col] =
-      bbq_calculate_metric(acc[k],
+      osq_calculate_metric(acc[k],
                            s_document_factors[row],
                            my_col_factors,
                            dataset_document,
@@ -1554,7 +1554,7 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
   // factors (rows/s_document_factors stay valid unchanged, since rows are new_neighbors in both
   // phases).
   const int my_old_col = tx % MAX_NUM_BI_SAMPLES;
-  bbq_dequant_factors my_old_col_factors{};
+  osq_dequant_factors my_old_col_factors{};
   if (my_old_col < old_size) {
     my_old_col_factors = get_dequant_factors(dataset_query, old_neighbors[my_old_col]);
   }
@@ -1578,7 +1578,7 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
                                                                 warp_id,
                                                                 lane_id);
     }
-    stage_tile_simt<query_planes, QUERY_ROW_BYTES + BBQ_PAD>(s_query_vec,
+    stage_tile_simt<query_planes, QUERY_ROW_BYTES + OSQ_PAD>(s_query_vec,
                                                              dataset_query,
                                                              old_neighbors,
                                                              old_size,
@@ -1598,7 +1598,7 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
       const int row = pair_idx / MAX_NUM_BI_SAMPLES;
       const int col = pair_idx % MAX_NUM_BI_SAMPLES;
       if (row >= new_size || col >= old_size) continue;
-      acc_old[k] += cuvs::preprocessing::quantize::bbq::detail::code_inner_product(
+      acc_old[k] += cuvs::preprocessing::quantize::osq::detail::code_inner_product(
         s_doc_vec[row], DocumentLayout, s_query_vec[col], QueryLayout, doc_row_bytes);
     }
     __syncthreads();
@@ -1611,7 +1611,7 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
     const int col = pair_idx % MAX_NUM_BI_SAMPLES;
     if (row >= new_size || col >= old_size) continue;
     s_distances[row * SKEWED_MAX_NUM_BI_SAMPLES + col] =
-      bbq_calculate_metric(acc_old[k],
+      osq_calculate_metric(acc_old[k],
                            s_document_factors[row],
                            my_old_col_factors,
                            dataset_document,
@@ -1656,13 +1656,13 @@ RAFT_KERNEL __launch_bounds__(BLOCK_SIZE)
   }
 }
 
-// int4 tensor-core BBQ local join, covering both the symmetric (one encoding, self-join) and
+// int4 tensor-core OSQ local join, covering both the symmetric (one encoding, self-join) and
 // asymmetric (a document and a query encoding) cases. Modeled on local_join_kernel_wmma: a
 // warp-level i4 MMA (see promoted_i4_warp_mma.cuh) replaces the popc/dp4a inner product; the
 // accumulator lives in registers across the whole K reduction and is stored to s_distances once per
 // phase, not accumulated into shared memory every step like the scalar kernel.
-template <bbq_code_layout DocumentLayout,
-          bbq_code_layout QueryLayout,
+template <osq_code_layout DocumentLayout,
+          osq_code_layout QueryLayout,
           typename DataT,
           typename Index_t,
           typename ID_t = InternalID_t<Index_t>,
@@ -1677,15 +1677,15 @@ __launch_bounds__(BLOCK_SIZE, 4)
 __launch_bounds__(BLOCK_SIZE)
 #endif
 #endif
-  local_join_kernel_bbq_wmma(const Index_t* graph_new,
+  local_join_kernel_osq_wmma(const Index_t* graph_new,
                              const Index_t* rev_graph_new,
                              const int2* sizes_new,
                              const Index_t* graph_old,
                              const Index_t* rev_graph_old,
                              const int2* sizes_old,
                              const int width,
-                             const bbq_encoding_view_t dataset_document,
-                             const bbq_encoding_view_t dataset_query,
+                             const osq_encoding_view_t dataset_document,
+                             const osq_encoding_view_t dataset_query,
                              const quantizer_view<const DataT> quantizer,
                              ID_t* graph,
                              DistData_t* dists,
@@ -1704,12 +1704,12 @@ __launch_bounds__(BLOCK_SIZE)
   constexpr int WARP_TILE = MAX_NUM_BI_SAMPLES / WARPS_PER_DIM;
   static_assert(MAX_NUM_BI_SAMPLES % WARPS_PER_DIM == 0, "warps must evenly tile the output");
 
-  constexpr int BBQ_ROW_BYTES = 128;
+  constexpr int OSQ_ROW_BYTES = 128;
   constexpr int MMA_PAD       = 16;
   // Strides are in bytes, though the data is packed 4b.
-  constexpr int ROW_STRIDE = BBQ_ROW_BYTES + MMA_PAD;
+  constexpr int ROW_STRIDE = OSQ_ROW_BYTES + MMA_PAD;
   using warp_mma           = i4_warp_mma_u8<WARP_TILE, ROW_STRIDE>;
-  static_assert(BBQ_ROW_BYTES % warp_mma::KSTEP_BYTES == 0, "a tile must be whole k-steps");
+  static_assert(OSQ_ROW_BYTES % warp_mma::KSTEP_BYTES == 0, "a tile must be whole k-steps");
 
   constexpr int MMA_STORE_STRIDE = SKEWED_MAX_NUM_BI_SAMPLES;
 
@@ -1727,9 +1727,9 @@ __launch_bounds__(BLOCK_SIZE)
   auto(*s_col_vec)[ROW_STRIDE] = reinterpret_cast<uint8_t (*)[ROW_STRIDE]>(s_distances);
   __shared__ int s_unique_counter[2];
   // Document-side (row axis) dequant factors -- see the identical buffer and full rationale in
-  // local_join_kernel_bbq_simt. Staged once below, reused unchanged by both phases (rows are
+  // local_join_kernel_osq_simt. Staged once below, reused unchanged by both phases (rows are
   // always new_neighbors/document in both).
-  __shared__ bbq_dequant_factors s_document_factors[MAX_NUM_BI_SAMPLES];
+  __shared__ osq_dequant_factors s_document_factors[MAX_NUM_BI_SAMPLES];
 
   if (threadIdx.x == 0) {
     s_unique_counter[0] = 0;
@@ -1767,11 +1767,11 @@ __launch_bounds__(BLOCK_SIZE)
   // given dim; each side's own native row length only sets how many native bytes
   // stage_promoted_tile reads per tile (dim % 32 == 0 guarantees no rounding either way).
   const int doc_row_bytes = static_cast<int>(
-    cuvs::preprocessing::quantize::bbq::detail::get_encoded_row_length(dataset_document));
+    cuvs::preprocessing::quantize::osq::detail::get_encoded_row_length(dataset_document));
   const int query_row_bytes = static_cast<int>(
-    cuvs::preprocessing::quantize::bbq::detail::get_encoded_row_length(dataset_query));
+    cuvs::preprocessing::quantize::osq::detail::get_encoded_row_length(dataset_query));
   const int promoted_row_bytes = static_cast<int>((quantizer.dim() + 1) / 2);
-  const int n_tiles            = raft::ceildiv(promoted_row_bytes, BBQ_ROW_BYTES);
+  const int n_tiles            = raft::ceildiv(promoted_row_bytes, OSQ_ROW_BYTES);
 
   const int warp_id_y = warp_id / WARPS_PER_DIM;
   const int warp_id_x = warp_id % WARPS_PER_DIM;
@@ -1795,15 +1795,15 @@ __launch_bounds__(BLOCK_SIZE)
 
     for (int step = 0; step < n_tiles; ++step) {
       if (!row_resident) {
-        stage_promoted_tile<DocumentLayout, BBQ_ROW_BYTES>(
+        stage_promoted_tile<DocumentLayout, OSQ_ROW_BYTES>(
           s_row_vec, dataset_document, new_neighbors, new_size, step, doc_row_bytes);
       }
       if (!alias_col) {
-        stage_promoted_tile<QueryLayout, BBQ_ROW_BYTES>(
+        stage_promoted_tile<QueryLayout, OSQ_ROW_BYTES>(
           s_col_vec, dataset_query, col_neighbors, col_size, step, query_row_bytes);
       }
       __syncthreads();
-      if (warp_active) { mma.template accumulate<BBQ_ROW_BYTES>(s_row_vec, col_buf, row0, col0); }
+      if (warp_active) { mma.template accumulate<OSQ_ROW_BYTES>(s_row_vec, col_buf, row0, col0); }
       __syncthreads();
     }
 
@@ -1818,7 +1818,7 @@ __launch_bounds__(BLOCK_SIZE)
     // (BLOCK_SIZE is a multiple of MAX_NUM_BI_SAMPLES), so this thread's column factors are
     // fetched once and reused below. In a self-join they are the staged document factors.
     const int my_col = tx % MAX_NUM_BI_SAMPLES;
-    bbq_dequant_factors my_col_factors{};
+    osq_dequant_factors my_col_factors{};
     if (my_col < col_size) {
       my_col_factors = alias_col ? s_document_factors[my_col]
                                  : get_dequant_factors(dataset_query, col_neighbors[my_col]);
@@ -1835,7 +1835,7 @@ __launch_bounds__(BLOCK_SIZE)
       const Index_t doc_id   = new_neighbors[row];
       const Index_t query_id = col_neighbors[col];
       const auto raw         = static_cast<uint32_t>(raw_view[distance0]);
-      s_distances[distance0] = bbq_calculate_metric(raw,
+      s_distances[distance0] = osq_calculate_metric(raw,
                                                     s_document_factors[row],
                                                     my_col_factors,
                                                     dataset_document,
@@ -1850,7 +1850,7 @@ __launch_bounds__(BLOCK_SIZE)
   };
 
   // Rows are always new_neighbors/document in both phases below, so this runs exactly once -- see
-  // the identical staging and rationale in local_join_kernel_bbq_simt.
+  // the identical staging and rationale in local_join_kernel_osq_simt.
   for (int i = tx; i < new_size; i += BLOCK_SIZE) {
     s_document_factors[i] = get_dequant_factors(dataset_document, new_neighbors[i]);
   }
@@ -2369,8 +2369,8 @@ template <typename Data_t, typename Index_t>
 template <typename DistEpilogue_t>
 void GNND<Data_t, Index_t>::local_join(
   cudaStream_t stream,
-  cuvs::neighbors::device_bbq_dataset_view<std::remove_const_t<Data_t>, int64_t> document,
-  std::optional<cuvs::neighbors::device_bbq_dataset_view<std::remove_const_t<Data_t>, int64_t>>
+  cuvs::neighbors::device_osq_dataset_view<std::remove_const_t<Data_t>, int64_t> document,
+  std::optional<cuvs::neighbors::device_osq_dataset_view<std::remove_const_t<Data_t>, int64_t>>
     dataset_query,
   DistEpilogue_t dist_epilogue)
 {
@@ -2388,9 +2388,9 @@ void GNND<Data_t, Index_t>::local_join(
   // Asymmetric: a packed_4b query selects the tensor-core path, a transposed query the SIMT one.
   // Only packed_1b promotes to the tensor-core path; transposed_2b is SIMT-only (it would need
   // promoting from two bitplanes at once, which the int4 MMA staging doesn't support).
-  RAFT_EXPECTS(self_join || cuvs::preprocessing::quantize::bbq::detail::is_asymmetric_layout_pair(
+  RAFT_EXPECTS(self_join || cuvs::preprocessing::quantize::osq::detail::is_asymmetric_layout_pair(
                               d_layout, q_layout),
-               "Unsupported BBQ layout pair for asymmetric local join. Supported: "
+               "Unsupported OSQ layout pair for asymmetric local join. Supported: "
                "packed_1b x packed_4b (tensor core); packed_1b x transposed_2b, "
                "packed_1b x transposed_4b, transposed_2b x transposed_4b (SIMT).");
 
@@ -2398,17 +2398,17 @@ void GNND<Data_t, Index_t>::local_join(
   // must be 4-byte aligned.
   for (const auto& dataset : {document, query}) {
     const auto len =
-      cuvs::preprocessing::quantize::bbq::detail::get_encoded_row_length(dataset.data_view());
+      cuvs::preprocessing::quantize::osq::detail::get_encoded_row_length(dataset.data_view());
     const int n_planes =
-      cuvs::preprocessing::quantize::bbq::detail::get_code_planes(dataset.manifest_view().layout);
+      cuvs::preprocessing::quantize::osq::detail::get_code_planes(dataset.manifest_view().layout);
     RAFT_EXPECTS(len % (4u * static_cast<uint32_t>(n_planes)) == 0,
-                 "BBQ local join requires the encoded row length to be a multiple of 4*n_planes "
+                 "OSQ local join requires the encoded row length to be a multiple of 4*n_planes "
                  "for 32-bit aligned plane loads, got %u with n_planes = %d",
                  len,
                  n_planes);
   }
   RAFT_EXPECTS(document.dim() % 32 == 0,
-               "BBQ local join requires dataset dim to be a multiple of 32, got %lld",
+               "OSQ local join requires dataset dim to be a multiple of 32, got %lld",
                static_cast<long long>(document.dim()));
 
   // One launch site for both kernels: they take identical arguments, and the query's layout picks
@@ -2437,53 +2437,53 @@ void GNND<Data_t, Index_t>::local_join(
     // nothing to deduce from, so they are spelled out here.
     using kernel_data_t = std::remove_const_t<Data_t>;
     using kernel_id_t   = InternalID_t<Index_t>;
-    if constexpr (Q == bbq_code_layout::packed_4b) {
+    if constexpr (Q == osq_code_layout::packed_4b) {
       launch_local_join(
-        local_join_kernel_bbq_wmma<D, Q, kernel_data_t, Index_t, kernel_id_t, DistEpilogue_t>);
+        local_join_kernel_osq_wmma<D, Q, kernel_data_t, Index_t, kernel_id_t, DistEpilogue_t>);
     } else {
       launch_local_join(
-        local_join_kernel_bbq_simt<D, Q, kernel_data_t, Index_t, kernel_id_t, DistEpilogue_t>);
+        local_join_kernel_osq_simt<D, Q, kernel_data_t, Index_t, kernel_id_t, DistEpilogue_t>);
     }
   };
   if (self_join) {
     switch (d_layout) {
-      case bbq_code_layout::packed_1b:
-        launch(std::integral_constant<bbq_code_layout, bbq_code_layout::packed_1b>{},
-               std::integral_constant<bbq_code_layout, bbq_code_layout::packed_1b>{});
+      case osq_code_layout::packed_1b:
+        launch(std::integral_constant<osq_code_layout, osq_code_layout::packed_1b>{},
+               std::integral_constant<osq_code_layout, osq_code_layout::packed_1b>{});
         break;
-      case bbq_code_layout::transposed_2b:
-        launch(std::integral_constant<bbq_code_layout, bbq_code_layout::transposed_2b>{},
-               std::integral_constant<bbq_code_layout, bbq_code_layout::transposed_2b>{});
+      case osq_code_layout::transposed_2b:
+        launch(std::integral_constant<osq_code_layout, osq_code_layout::transposed_2b>{},
+               std::integral_constant<osq_code_layout, osq_code_layout::transposed_2b>{});
         break;
-      case bbq_code_layout::packed_4b:
-        launch(std::integral_constant<bbq_code_layout, bbq_code_layout::packed_4b>{},
-               std::integral_constant<bbq_code_layout, bbq_code_layout::packed_4b>{});
+      case osq_code_layout::packed_4b:
+        launch(std::integral_constant<osq_code_layout, osq_code_layout::packed_4b>{},
+               std::integral_constant<osq_code_layout, osq_code_layout::packed_4b>{});
         break;
-      case bbq_code_layout::packed_7b:
-        launch(std::integral_constant<bbq_code_layout, bbq_code_layout::packed_7b>{},
-               std::integral_constant<bbq_code_layout, bbq_code_layout::packed_7b>{});
+      case osq_code_layout::packed_7b:
+        launch(std::integral_constant<osq_code_layout, osq_code_layout::packed_7b>{},
+               std::integral_constant<osq_code_layout, osq_code_layout::packed_7b>{});
         break;
-      case bbq_code_layout::packed_8b:
-        launch(std::integral_constant<bbq_code_layout, bbq_code_layout::packed_8b>{},
-               std::integral_constant<bbq_code_layout, bbq_code_layout::packed_8b>{});
+      case osq_code_layout::packed_8b:
+        launch(std::integral_constant<osq_code_layout, osq_code_layout::packed_8b>{},
+               std::integral_constant<osq_code_layout, osq_code_layout::packed_8b>{});
         break;
-      default: RAFT_FAIL("Unsupported BBQ layout for symmetric local join on this branch.");
+      default: RAFT_FAIL("Unsupported OSQ layout for symmetric local join on this branch.");
     }
-  } else if (d_layout == bbq_code_layout::packed_1b && q_layout == bbq_code_layout::packed_4b) {
-    launch(std::integral_constant<bbq_code_layout, bbq_code_layout::packed_1b>{},
-           std::integral_constant<bbq_code_layout, bbq_code_layout::packed_4b>{});
-  } else if (d_layout == bbq_code_layout::packed_1b && q_layout == bbq_code_layout::transposed_2b) {
-    launch(std::integral_constant<bbq_code_layout, bbq_code_layout::packed_1b>{},
-           std::integral_constant<bbq_code_layout, bbq_code_layout::transposed_2b>{});
-  } else if (d_layout == bbq_code_layout::packed_1b && q_layout == bbq_code_layout::transposed_4b) {
-    launch(std::integral_constant<bbq_code_layout, bbq_code_layout::packed_1b>{},
-           std::integral_constant<bbq_code_layout, bbq_code_layout::transposed_4b>{});
-  } else if (d_layout == bbq_code_layout::transposed_2b &&
-             q_layout == bbq_code_layout::transposed_4b) {
-    launch(std::integral_constant<bbq_code_layout, bbq_code_layout::transposed_2b>{},
-           std::integral_constant<bbq_code_layout, bbq_code_layout::transposed_4b>{});
+  } else if (d_layout == osq_code_layout::packed_1b && q_layout == osq_code_layout::packed_4b) {
+    launch(std::integral_constant<osq_code_layout, osq_code_layout::packed_1b>{},
+           std::integral_constant<osq_code_layout, osq_code_layout::packed_4b>{});
+  } else if (d_layout == osq_code_layout::packed_1b && q_layout == osq_code_layout::transposed_2b) {
+    launch(std::integral_constant<osq_code_layout, osq_code_layout::packed_1b>{},
+           std::integral_constant<osq_code_layout, osq_code_layout::transposed_2b>{});
+  } else if (d_layout == osq_code_layout::packed_1b && q_layout == osq_code_layout::transposed_4b) {
+    launch(std::integral_constant<osq_code_layout, osq_code_layout::packed_1b>{},
+           std::integral_constant<osq_code_layout, osq_code_layout::transposed_4b>{});
+  } else if (d_layout == osq_code_layout::transposed_2b &&
+             q_layout == osq_code_layout::transposed_4b) {
+    launch(std::integral_constant<osq_code_layout, osq_code_layout::transposed_2b>{},
+           std::integral_constant<osq_code_layout, osq_code_layout::transposed_4b>{});
   } else {
-    RAFT_FAIL("Unsupported BBQ layout pair for asymmetric local join.");
+    RAFT_FAIL("Unsupported OSQ layout pair for asymmetric local join.");
   }
 }
 
@@ -2742,8 +2742,8 @@ void GNND<Data_t, Index_t>::build(Data_t* data,
 template <typename Data_t, typename Index_t>
 template <typename DistEpilogue_t>
 void GNND<Data_t, Index_t>::build(
-  cuvs::neighbors::device_bbq_dataset_view<std::remove_const_t<Data_t>, int64_t> document,
-  std::optional<cuvs::neighbors::device_bbq_dataset_view<std::remove_const_t<Data_t>, int64_t>>
+  cuvs::neighbors::device_osq_dataset_view<std::remove_const_t<Data_t>, int64_t> document,
+  std::optional<cuvs::neighbors::device_osq_dataset_view<std::remove_const_t<Data_t>, int64_t>>
     query,
   Index_t* output_graph,
   bool return_distances,
@@ -2870,35 +2870,35 @@ void GNND<Data_t, Index_t>::build(
  * and their @p query codes; a symmetric build passes no @p query.
  */
 template <typename DataT, typename IdxT = uint32_t>
-void build_bbq(raft::resources const& res,
+void build_osq(raft::resources const& res,
                const index_params& params,
-               cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t> document,
-               std::optional<cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t>> query,
+               cuvs::neighbors::device_osq_dataset_view<DataT, int64_t> document,
+               std::optional<cuvs::neighbors::device_osq_dataset_view<DataT, int64_t>> query,
                index<IdxT>& idx)
 {
-  RAFT_EXPECTS(document.n_rows() > 0, "BBQ dataset must not be empty.");
+  RAFT_EXPECTS(document.n_rows() > 0, "OSQ dataset must not be empty.");
   const auto document_layout = document.manifest_view().layout;
   const auto query_layout    = query.value_or(document).manifest_view().layout;
   cuvs::common::nvtx::range<cuvs::common::nvtx::domain::cuvs> fun_scope(
-    "neighbors::nn_descent::detail::build-bbq(%zu, %zu, %zu, %zu, %zu)",
+    "neighbors::nn_descent::detail::build-osq(%zu, %zu, %zu, %zu, %zu)",
     size_t(document.n_rows()),
     size_t(document.dim()),
     size_t(idx.graph().extent(1)),
     size_t(idx.metric()),
-    size_t(cuvs::preprocessing::quantize::bbq::get_bit_width(document_layout)));
+    size_t(cuvs::preprocessing::quantize::osq::get_bit_width(document_layout)));
   RAFT_EXPECTS(idx.metric() == cuvs::distance::DistanceType::L2Expanded ||
                  idx.metric() == cuvs::distance::DistanceType::L2SqrtExpanded ||
                  idx.metric() == cuvs::distance::DistanceType::CosineExpanded ||
                  idx.metric() == cuvs::distance::DistanceType::InnerProduct,
-               "BBQ NN-Descent supports L2Expanded, L2SqrtExpanded, CosineExpanded, and "
+               "OSQ NN-Descent supports L2Expanded, L2SqrtExpanded, CosineExpanded, and "
                "InnerProduct.");
   RAFT_EXPECTS(idx.metric() == document.manifest_view().metric,
-               "BBQ dataset metric does not match the NN-Descent metric.");
-  // packed_4b is the only layout dispatched to local_join_kernel_bbq_wmma, and the int4 MMA that
+               "OSQ dataset metric does not match the NN-Descent metric.");
+  // packed_4b is the only layout dispatched to local_join_kernel_osq_wmma, and the int4 MMA that
   // kernel is built around only exists from sm_75 on.
-  if (document_layout == bbq_code_layout::packed_4b || query_layout == bbq_code_layout::packed_4b) {
-    auto kernel       = local_join_kernel_bbq_wmma<bbq_code_layout::packed_4b,
-                                                   bbq_code_layout::packed_4b,
+  if (document_layout == osq_code_layout::packed_4b || query_layout == osq_code_layout::packed_4b) {
+    auto kernel       = local_join_kernel_osq_wmma<osq_code_layout::packed_4b,
+                                                   osq_code_layout::packed_4b,
                                                    DataT,
                                                    int,
                                                    InternalID_t<int>,
@@ -2907,7 +2907,7 @@ void build_bbq(raft::resources const& res,
     RAFT_EXPECTS(
       raft::util::arch::SM_range(raft::util::arch::SM_75(), raft::util::arch::SM_future())
         .contains(runtime_arch),
-      "The BBQ packed_4b layout requires int4 tensor cores (compute capability 7.5 or newer), but "
+      "The OSQ packed_4b layout requires int4 tensor cores (compute capability 7.5 or newer), but "
       "the local join kernel resolves to %d.%d here. Use transposed_4b for 4-bit codes instead.",
       runtime_arch.value() / 100,
       (runtime_arch.value() / 10) % 10);
@@ -2961,15 +2961,15 @@ void build_bbq(raft::resources const& res,
 template <typename DataT, typename IdxT = uint32_t>
 void build(raft::resources const& res,
            const index_params& params,
-           cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t> dataset,
-           std::optional<cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t>> dataset_query,
+           cuvs::neighbors::device_osq_dataset_view<DataT, int64_t> dataset,
+           std::optional<cuvs::neighbors::device_osq_dataset_view<DataT, int64_t>> dataset_query,
            index<IdxT>& idx)
 {
   if (dataset_query.has_value()) {
-    cuvs::preprocessing::quantize::bbq::detail::check_asymmetric_pair<DataT>(
+    cuvs::preprocessing::quantize::osq::detail::check_asymmetric_pair<DataT>(
       res, dataset, *dataset_query);
   }
-  build_bbq<DataT, IdxT>(res, params, dataset, dataset_query, idx);
+  build_osq<DataT, IdxT>(res, params, dataset, dataset_query, idx);
 }
 
 template <typename T,
@@ -3044,8 +3044,8 @@ template <typename DataT, typename IdxT = uint32_t>
 index<IdxT> build(
   raft::resources const& res,
   const index_params& params,
-  cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t> dataset,
-  std::optional<cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t>> dataset_query)
+  cuvs::neighbors::device_osq_dataset_view<DataT, int64_t> dataset,
+  std::optional<cuvs::neighbors::device_osq_dataset_view<DataT, int64_t>> dataset_query)
 {
   auto effective_params = get_effective_index_params(params, dataset.n_rows());
 

@@ -106,7 +106,7 @@ add_library(
   src/neighbors/all_neighbors.cpp
   src/preprocessing/pca.cpp
   src/preprocessing/quantize/binary.cpp
-  src/preprocessing/quantize/bbq.cpp
+  src/preprocessing/quantize/osq.cpp
   src/preprocessing/quantize/pq.cpp
   src/preprocessing/quantize/rabitq.cpp
   src/preprocessing/quantize/scalar.cpp

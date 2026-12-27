@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "../../src/preprocessing/quantize/detail/bbq_cpu_quantize.hpp"
+#include "../../src/preprocessing/quantize/detail/osq_cpu_quantize.hpp"
 #include "../test_utils.cuh"
-#include <cuvs/core/dataset/bbq.hpp>
+#include <cuvs/core/dataset/osq.hpp>
 #include <raft/core/resource/cuda_stream.hpp>
 #include <raft/random/rng.cuh>
 #include <raft/util/cudart_utils.hpp>
@@ -19,20 +19,20 @@
 #include <utility>
 #include <vector>
 
-namespace cuvs::preprocessing::quantize::bbq {
+namespace cuvs::preprocessing::quantize::osq {
 
-/** The encoded rows, as a read-only BBQ dataset view holds them. */
-using encoding_view_t = cuvs::device_bbq_dataset<float, int64_t>::const_view_type::data_view_type;
+/** The encoded rows, as a read-only OSQ dataset view holds them. */
+using encoding_view_t = cuvs::device_osq_dataset<float, int64_t>::const_view_type::data_view_type;
 
-struct BbqQuantizationInputs {
+struct OsqQuantizationInputs {
   int64_t rows;
   int64_t cols;
-  bbq_code_layout doc_layout;
-  bbq_code_layout query_layout;
+  osq_code_layout doc_layout;
+  osq_code_layout query_layout;
   cuvs::distance::DistanceType metric;
 };
 
-std::ostream& operator<<(std::ostream& os, const BbqQuantizationInputs& inputs)
+std::ostream& operator<<(std::ostream& os, const OsqQuantizationInputs& inputs)
 {
   return os << " n_rows:" << inputs.rows << " n_cols:" << inputs.cols
             << " doc_layout:" << static_cast<int>(inputs.doc_layout)
@@ -78,19 +78,19 @@ auto make_summable_dataset(int64_t n_rows, int64_t dim, uint64_t seed) -> std::v
 }
 
 /**
- * Decodes one row back to a code per component. Written from the layout documentation in bbq.hpp
+ * Decodes one row back to a code per component. Written from the layout documentation in osq.hpp
  * rather than by running the packing backwards, so that a row which reconstructs accurately is
  * evidence the codes are readable by an independent decoder -- a search kernel, or Lucene -- and
  * not just that they round-trip through the helper that wrote them.
  */
-auto unpack_row(const uint8_t* row, int64_t dim, bbq_code_layout layout) -> std::vector<uint8_t>
+auto unpack_row(const uint8_t* row, int64_t dim, osq_code_layout layout) -> std::vector<uint8_t>
 {
   const uint32_t bits = get_bit_width(layout);
   std::vector<uint8_t> codes(static_cast<size_t>(dim), 0);
   switch (layout) {
-    case bbq_code_layout::packed_7b:
-    case bbq_code_layout::packed_8b: std::copy(row, row + dim, codes.begin()); break;
-    case bbq_code_layout::packed_4b:
+    case osq_code_layout::packed_7b:
+    case osq_code_layout::packed_8b: std::copy(row, row + dim, codes.begin()); break;
+    case osq_code_layout::packed_4b:
       // Dims 2k and 2k+1 share byte k, high nibble first. An odd dim keeps its last component in
       // the high nibble of the last byte.
       for (int64_t d = 0; d < dim; ++d) {
@@ -116,7 +116,7 @@ auto unpack_row(const uint8_t* row, int64_t dim, bbq_code_layout layout) -> std:
 /** Every row of @p q, encoded in @p layout, decoded back to one code per component, row-major. */
 auto unpack_codes(raft::resources const& res,
                   const encoding_view_t& q,
-                  bbq_code_layout layout,
+                  osq_code_layout layout,
                   int64_t n_rows,
                   int64_t dim) -> std::vector<uint8_t>
 {
@@ -161,10 +161,10 @@ auto relative_reconstruction_error(raft::resources const& res,
   return float(squared_error / residual_energy);
 }
 
-class BbqQuantizationTest : public ::testing::TestWithParam<BbqQuantizationInputs> {
+class OsqQuantizationTest : public ::testing::TestWithParam<OsqQuantizationInputs> {
  public:
-  BbqQuantizationTest()
-    : params_(::testing::TestWithParam<BbqQuantizationInputs>::GetParam()),
+  OsqQuantizationTest()
+    : params_(::testing::TestWithParam<OsqQuantizationInputs>::GetParam()),
       stream(raft::resource::get_cuda_stream(handle).get()),
       input_(0, stream)
   {
@@ -173,14 +173,14 @@ class BbqQuantizationTest : public ::testing::TestWithParam<BbqQuantizationInput
  protected:
   // Test against host reference quantizer, field by field: the document dataset and, for an
   // asymmetric pair, the query dataset encoded against the same centroid.
-  void testBbqQuantization()
+  void testOsqQuantization()
   {
     auto dataset = raft::make_device_matrix_view<const float, int64_t, raft::row_major>(
       input_.data(), rows_, cols_);
 
     const params document_params{params_.doc_layout, params_.metric};
     auto document =
-      make_device_bbq_dataset(handle, document_params, rows_, static_cast<uint32_t>(cols_));
+      make_device_osq_dataset(handle, document_params, rows_, static_cast<uint32_t>(cols_));
     build(handle, dataset, document.manifest_view());
     transform(handle, document_params, dataset, document.view());
     checkDataset(params_.doc_layout, document);
@@ -188,14 +188,14 @@ class BbqQuantizationTest : public ::testing::TestWithParam<BbqQuantizationInput
     if (params_.query_layout != params_.doc_layout) {
       const params query_params{params_.query_layout, params_.metric};
       auto query =
-        make_device_bbq_dataset(handle, query_params, rows_, static_cast<uint32_t>(cols_));
+        make_device_osq_dataset(handle, query_params, rows_, static_cast<uint32_t>(cols_));
       copy_centroid(handle, document.const_manifest_view(), query.manifest_view());
       transform(handle, query_params, dataset, query.view());
       checkDataset(params_.query_layout, query);
     }
   }
 
-  void checkDataset(bbq_code_layout layout, const cuvs::device_bbq_dataset<float, int64_t>& encoded)
+  void checkDataset(osq_code_layout layout, const cuvs::device_osq_dataset<float, int64_t>& encoded)
   {
     ASSERT_EQ(encoded.n_rows(), rows_);
     ASSERT_EQ(encoded.dim(), cols_);
@@ -302,7 +302,7 @@ class BbqQuantizationTest : public ::testing::TestWithParam<BbqQuantizationInput
   raft::resources handle;
   cudaStream_t stream;
 
-  BbqQuantizationInputs params_;
+  OsqQuantizationInputs params_;
   int64_t rows_;
   int64_t cols_;
   rmm::device_uvector<float> input_;
@@ -311,77 +311,77 @@ class BbqQuantizationTest : public ::testing::TestWithParam<BbqQuantizationInput
 
 using cuvs::distance::DistanceType;
 
-const std::vector<BbqQuantizationInputs> inputs = {
+const std::vector<OsqQuantizationInputs> inputs = {
   // Every layout on the same dimensionality, as a single dataset.
-  {512, 32, bbq_code_layout::packed_1b, bbq_code_layout::packed_1b, DistanceType::L2Expanded},
+  {512, 32, osq_code_layout::packed_1b, osq_code_layout::packed_1b, DistanceType::L2Expanded},
   {512,
    32,
-   bbq_code_layout::transposed_2b,
-   bbq_code_layout::transposed_2b,
+   osq_code_layout::transposed_2b,
+   osq_code_layout::transposed_2b,
    DistanceType::L2Expanded},
   {512,
    32,
-   bbq_code_layout::transposed_4b,
-   bbq_code_layout::transposed_4b,
+   osq_code_layout::transposed_4b,
+   osq_code_layout::transposed_4b,
    DistanceType::L2Expanded},
-  {512, 64, bbq_code_layout::packed_4b, bbq_code_layout::packed_4b, DistanceType::L2Expanded},
-  {512, 32, bbq_code_layout::packed_7b, bbq_code_layout::packed_7b, DistanceType::L2Expanded},
-  {512, 32, bbq_code_layout::packed_8b, bbq_code_layout::packed_8b, DistanceType::L2Expanded},
+  {512, 64, osq_code_layout::packed_4b, osq_code_layout::packed_4b, DistanceType::L2Expanded},
+  {512, 32, osq_code_layout::packed_7b, osq_code_layout::packed_7b, DistanceType::L2Expanded},
+  {512, 32, osq_code_layout::packed_8b, osq_code_layout::packed_8b, DistanceType::L2Expanded},
   // The asymmetric (document, query) pairs search supports, as two datasets.
-  {512, 32, bbq_code_layout::packed_1b, bbq_code_layout::transposed_4b, DistanceType::L2Expanded},
-  {512, 32, bbq_code_layout::packed_1b, bbq_code_layout::packed_4b, DistanceType::L2Expanded},
-  {512, 32, bbq_code_layout::packed_1b, bbq_code_layout::transposed_2b, DistanceType::L2Expanded},
+  {512, 32, osq_code_layout::packed_1b, osq_code_layout::transposed_4b, DistanceType::L2Expanded},
+  {512, 32, osq_code_layout::packed_1b, osq_code_layout::packed_4b, DistanceType::L2Expanded},
+  {512, 32, osq_code_layout::packed_1b, osq_code_layout::transposed_2b, DistanceType::L2Expanded},
   {512,
    32,
-   bbq_code_layout::transposed_2b,
-   bbq_code_layout::transposed_4b,
+   osq_code_layout::transposed_2b,
+   osq_code_layout::transposed_4b,
    DistanceType::L2Expanded},
   // Non-euclidean metrics.
-  {512, 64, bbq_code_layout::packed_1b, bbq_code_layout::transposed_4b, DistanceType::InnerProduct},
-  {512, 64, bbq_code_layout::packed_8b, bbq_code_layout::packed_8b, DistanceType::CosineExpanded},
+  {512, 64, osq_code_layout::packed_1b, osq_code_layout::transposed_4b, DistanceType::InnerProduct},
+  {512, 64, osq_code_layout::packed_8b, osq_code_layout::packed_8b, DistanceType::CosineExpanded},
   // Rows shorter than a warp, and tails in the middle of a byte, a group and a nibble pair.
-  {64, 5, bbq_code_layout::packed_1b, bbq_code_layout::transposed_4b, DistanceType::L2Expanded},
+  {64, 5, osq_code_layout::packed_1b, osq_code_layout::transposed_4b, DistanceType::L2Expanded},
   {64,
    12,
-   bbq_code_layout::transposed_2b,
-   bbq_code_layout::transposed_2b,
+   osq_code_layout::transposed_2b,
+   osq_code_layout::transposed_2b,
    DistanceType::L2Expanded},
   {64,
    33,
-   bbq_code_layout::transposed_2b,
-   bbq_code_layout::transposed_4b,
+   osq_code_layout::transposed_2b,
+   osq_code_layout::transposed_4b,
    DistanceType::L2Expanded},
-  {64, 41, bbq_code_layout::packed_4b, bbq_code_layout::packed_4b, DistanceType::L2Expanded},
-  {64, 41, bbq_code_layout::packed_1b, bbq_code_layout::packed_4b, DistanceType::L2Expanded},
-  {64, 41, bbq_code_layout::packed_1b, bbq_code_layout::packed_1b, DistanceType::L2Expanded},
-  {64, 7, bbq_code_layout::packed_8b, bbq_code_layout::packed_8b, DistanceType::L2Expanded},
+  {64, 41, osq_code_layout::packed_4b, osq_code_layout::packed_4b, DistanceType::L2Expanded},
+  {64, 41, osq_code_layout::packed_1b, osq_code_layout::packed_4b, DistanceType::L2Expanded},
+  {64, 41, osq_code_layout::packed_1b, osq_code_layout::packed_1b, DistanceType::L2Expanded},
+  {64, 7, osq_code_layout::packed_8b, osq_code_layout::packed_8b, DistanceType::L2Expanded},
   // A single row, and enough rows to span several blocks.
-  {1, 128, bbq_code_layout::packed_1b, bbq_code_layout::transposed_4b, DistanceType::L2Expanded},
+  {1, 128, osq_code_layout::packed_1b, osq_code_layout::transposed_4b, DistanceType::L2Expanded},
   {1,
    33,
-   bbq_code_layout::transposed_2b,
-   bbq_code_layout::transposed_2b,
+   osq_code_layout::transposed_2b,
+   osq_code_layout::transposed_2b,
    DistanceType::InnerProduct},
-  {4096, 96, bbq_code_layout::packed_1b, bbq_code_layout::transposed_4b, DistanceType::L2Expanded},
+  {4096, 96, osq_code_layout::packed_1b, osq_code_layout::transposed_4b, DistanceType::L2Expanded},
 };
 
-TEST_P(BbqQuantizationTest, BbqQuantizationTest) { this->testBbqQuantization(); }
+TEST_P(OsqQuantizationTest, OsqQuantizationTest) { this->testOsqQuantization(); }
 
-INSTANTIATE_TEST_CASE_P(BbqQuantizationTest, BbqQuantizationTest, ::testing::ValuesIn(inputs));
+INSTANTIATE_TEST_CASE_P(OsqQuantizationTest, OsqQuantizationTest, ::testing::ValuesIn(inputs));
 
 // Decode the output codes and check they reconstruct the input rows within an error budget.
-TEST(BbqQuantization, ReconstructsRowsWithinErrorBudget)
+TEST(OsqQuantization, ReconstructsRowsWithinErrorBudget)
 {
   constexpr int64_t kRows = 2048;
   constexpr int64_t kDim  = 128;
   constexpr auto kMetric  = cuvs::distance::DistanceType::L2Expanded;
-  const std::vector<std::pair<bbq_code_layout, float>> budgets{
-    {bbq_code_layout::packed_1b, 0.5f},       // measured 0.4953
-    {bbq_code_layout::transposed_2b, 0.15f},  // measured 0.1269
-    {bbq_code_layout::packed_4b, 0.01f},      // measured 0.00997
-    {bbq_code_layout::transposed_4b, 0.01f},  // same codes as packed_4b
-    {bbq_code_layout::packed_7b, 2.0e-4f},    // measured 1.44e-4
-    {bbq_code_layout::packed_8b, 4.0e-5f}};   // measured 3.52e-5
+  const std::vector<std::pair<osq_code_layout, float>> budgets{
+    {osq_code_layout::packed_1b, 0.5f},       // measured 0.4953
+    {osq_code_layout::transposed_2b, 0.15f},  // measured 0.1269
+    {osq_code_layout::packed_4b, 0.01f},      // measured 0.00997
+    {osq_code_layout::transposed_4b, 0.01f},  // same codes as packed_4b
+    {osq_code_layout::packed_7b, 2.0e-4f},    // measured 1.44e-4
+    {osq_code_layout::packed_8b, 4.0e-5f}};   // measured 3.52e-5
 
   raft::resources res;
   auto dataset = raft::make_device_matrix<float, int64_t>(res, kRows, kDim);
@@ -397,7 +397,7 @@ TEST(BbqQuantization, ReconstructsRowsWithinErrorBudget)
   std::vector<std::vector<uint8_t>> codes;
   for (const auto& [layout, budget] : budgets) {
     const params p{layout, kMetric};
-    auto encoded = make_device_bbq_dataset(res, p, kRows, quantizer.dim());
+    auto encoded = make_device_osq_dataset(res, p, kRows, quantizer.dim());
     copy_centroid(res, std::as_const(quantizer).view(), encoded.manifest_view());
     transform(res, p, view, encoded.view());
     const auto q = encoded.data_const_view();
@@ -424,4 +424,4 @@ TEST(BbqQuantization, ReconstructsRowsWithinErrorBudget)
   EXPECT_LT(errors[4], errors[2]) << "7 bits is no better than 4";
   EXPECT_LT(errors[5], errors[4]) << "8 bits is no better than 7";
 }
-}  // namespace cuvs::preprocessing::quantize::bbq
+}  // namespace cuvs::preprocessing::quantize::osq

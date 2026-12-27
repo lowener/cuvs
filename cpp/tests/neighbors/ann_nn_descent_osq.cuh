@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "../../src/preprocessing/quantize/detail/bbq_cpu_quantize.hpp"
+#include "../../src/preprocessing/quantize/detail/osq_cpu_quantize.hpp"
 #include "ann_nn_descent.cuh"
 
-#include <cuvs/core/dataset/bbq.hpp>
+#include <cuvs/core/dataset/osq.hpp>
 
 #include <raft/core/device_mdarray.hpp>
 #include <raft/core/host_mdarray.hpp>
@@ -26,16 +26,16 @@
 
 namespace cuvs::neighbors::nn_descent {
 
-using cuvs::preprocessing::quantize::bbq::get_bit_width;
-using cuvs::preprocessing::quantize::bbq::detail::quantize_to_device;
-using cuvs::preprocessing::quantize::bbq::detail::validate_layout_pair;
+using cuvs::preprocessing::quantize::osq::get_bit_width;
+using cuvs::preprocessing::quantize::osq::detail::quantize_to_device;
+using cuvs::preprocessing::quantize::osq::detail::validate_layout_pair;
 
-struct AnnNNDescentBbqInputs : AnnNNDescentInputs {
-  cuvs::preprocessing::quantize::bbq::bbq_code_layout layout;
-  std::optional<cuvs::preprocessing::quantize::bbq::bbq_code_layout> second_dataset_layout;
+struct AnnNNDescentOsqInputs : AnnNNDescentInputs {
+  cuvs::preprocessing::quantize::osq::osq_code_layout layout;
+  std::optional<cuvs::preprocessing::quantize::osq::osq_code_layout> second_dataset_layout;
 };
 
-inline ::std::ostream& operator<<(::std::ostream& os, const AnnNNDescentBbqInputs& p)
+inline ::std::ostream& operator<<(::std::ostream& os, const AnnNNDescentOsqInputs& p)
 {
   os << "dataset shape=" << p.n_rows << "x" << p.dim << ", graph_degree=" << p.graph_degree
      << ", metric="
@@ -48,11 +48,11 @@ inline ::std::ostream& operator<<(::std::ostream& os, const AnnNNDescentBbqInput
   return os;
 }
 
-class AnnNNDescentBbqTest : public ::testing::TestWithParam<AnnNNDescentBbqInputs> {
+class AnnNNDescentOsqTest : public ::testing::TestWithParam<AnnNNDescentOsqInputs> {
  public:
-  AnnNNDescentBbqTest()
+  AnnNNDescentOsqTest()
     : stream_(raft::resource::get_cuda_stream(handle_)),
-      ps(::testing::TestWithParam<AnnNNDescentBbqInputs>::GetParam()),
+      ps(::testing::TestWithParam<AnnNNDescentOsqInputs>::GetParam()),
       database(raft::make_device_matrix<float, int64_t>(handle_, ps.n_rows, ps.dim))
   {
   }
@@ -61,7 +61,7 @@ class AnnNNDescentBbqTest : public ::testing::TestWithParam<AnnNNDescentBbqInput
   void testNNDescent()
   {
     // nn-descent rejects packed_4b below sm_75.
-    if (ps.layout == cuvs::preprocessing::quantize::bbq::bbq_code_layout::packed_4b &&
+    if (ps.layout == cuvs::preprocessing::quantize::osq::osq_code_layout::packed_4b &&
         cuvs::neighbors::device_compute_capability() < 75) {
       GTEST_SKIP() << "packed_4b requires int4 tensor cores (compute capability 7.5 or newer)";
     }
@@ -110,12 +110,12 @@ class AnnNNDescentBbqTest : public ::testing::TestWithParam<AnnNNDescentBbqInput
       validate_layout_pair(ps.layout, document_layout);
       const auto document = quantize_to_device(
         handle_, host_data.data(), ps.n_rows, ps.dim, ps.metric, document_layout);
-      std::optional<cuvs::neighbors::device_bbq_dataset<float, int64_t>> query;
+      std::optional<cuvs::neighbors::device_osq_dataset<float, int64_t>> query;
       if (ps.second_dataset_layout.has_value()) {
         query =
           quantize_to_device(handle_, host_data.data(), ps.n_rows, ps.dim, ps.metric, ps.layout);
       }
-      std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> query_view;
+      std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> query_view;
       if (query.has_value()) { query_view = query->view(); }
       nn_descent::index_params index_params;
       index_params.metric                    = ps.metric;
@@ -155,41 +155,41 @@ class AnnNNDescentBbqTest : public ::testing::TestWithParam<AnnNNDescentBbqInput
  private:
   raft::resources handle_;
   cuda::stream_ref stream_;
-  AnnNNDescentBbqInputs ps;
+  AnnNNDescentOsqInputs ps;
   raft::device_matrix<float, int64_t> database;
 };
 
 // Estimated recall based on bruteforce (InnerProduct): 1: 0.23, 2: 0.52, 4: 0.85, 7: 0.98, 8: 0.99.
-const std::vector<AnnNNDescentBbqInputs> bbq_inputs = [] {
-  using cuvs::preprocessing::quantize::bbq::bbq_code_layout;
-  const std::vector<std::tuple<double, bbq_code_layout, std::optional<bbq_code_layout>>>
+const std::vector<AnnNNDescentOsqInputs> osq_inputs = [] {
+  using cuvs::preprocessing::quantize::osq::osq_code_layout;
+  const std::vector<std::tuple<double, osq_code_layout, std::optional<osq_code_layout>>>
     code_specifications{
       // min_recall, query layout, document layout (both widths follow from the layouts)
-      {0.15, bbq_code_layout::packed_1b, std::optional<bbq_code_layout>{}},
-      {0.50, bbq_code_layout::transposed_2b, std::optional<bbq_code_layout>{}},
+      {0.15, osq_code_layout::packed_1b, std::optional<osq_code_layout>{}},
+      {0.50, osq_code_layout::transposed_2b, std::optional<osq_code_layout>{}},
       {0.27,
-       bbq_code_layout::transposed_2b,
-       std::optional<bbq_code_layout>{bbq_code_layout::packed_1b}},
-      {0.80, bbq_code_layout::packed_4b, std::optional<bbq_code_layout>{}},
+       osq_code_layout::transposed_2b,
+       std::optional<osq_code_layout>{osq_code_layout::packed_1b}},
+      {0.80, osq_code_layout::packed_4b, std::optional<osq_code_layout>{}},
       // Asymmetric packed_4b queries take the int4 wmma path (SelfJoin = false). packed_1b is the
       // only document layout that promotes to it -- transposed_2b never reaches this kernel. At
       // dim=256 this is also the only coverage of the phase-2 staging skip (n_tiles == 1) outside
       // a self-join.
       {0.35,
-       bbq_code_layout::packed_4b,
-       std::optional<bbq_code_layout>{bbq_code_layout::packed_1b}},
+       osq_code_layout::packed_4b,
+       std::optional<osq_code_layout>{osq_code_layout::packed_1b}},
       // Asymmetric transposed_4b queries (1 + 4t, 2t + 4t) take the SIMT path.
       {0.35,
-       bbq_code_layout::transposed_4b,
-       std::optional<bbq_code_layout>{bbq_code_layout::packed_1b}},
+       osq_code_layout::transposed_4b,
+       std::optional<osq_code_layout>{osq_code_layout::packed_1b}},
       {0.65,
-       bbq_code_layout::transposed_4b,
-       std::optional<bbq_code_layout>{bbq_code_layout::transposed_2b}},
-      {0.80, bbq_code_layout::packed_7b, std::optional<bbq_code_layout>{}},
-      {0.80, bbq_code_layout::packed_8b, std::optional<bbq_code_layout>{}}};
-  std::vector<AnnNNDescentBbqInputs> out;
+       osq_code_layout::transposed_4b,
+       std::optional<osq_code_layout>{osq_code_layout::transposed_2b}},
+      {0.80, osq_code_layout::packed_7b, std::optional<osq_code_layout>{}},
+      {0.80, osq_code_layout::packed_8b, std::optional<osq_code_layout>{}}};
+  std::vector<AnnNNDescentOsqInputs> out;
   for (const auto& [min_recall, layout, second_layout] : code_specifications) {
-    const auto batch = raft::util::itertools::product<AnnNNDescentBbqInputs>(
+    const auto batch = raft::util::itertools::product<AnnNNDescentOsqInputs>(
       {2000},
       {256},  // dim
       {64},   // graph_degree

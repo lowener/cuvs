@@ -6,9 +6,9 @@
 
 #pragma once
 
-#include <cuvs/core/dataset/bbq.hpp>
+#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/distance/distance.hpp>
-#include <cuvs/preprocessing/quantize/bbq.hpp>
+#include <cuvs/preprocessing/quantize/osq.hpp>
 
 #include <raft/core/device_mdarray.hpp>
 #include <raft/core/error.hpp>
@@ -33,20 +33,20 @@
 
 /**
  * Host-side reference implementation of Lucene's OptimizedScalarQuantizer, used to feed the
- * BBQ NN-Descent build path. This is prototype scaffolding: it is a slow CPU quantizer that
+ * OSQ NN-Descent build path. This is prototype scaffolding: it is a slow CPU quantizer that
  * exists so the compressed build can be exercised end to end, and it is expected to be replaced
  * by a GPU quantizer. Only the unit tests use it; libcuvs itself only ever sees the uploaded codes.
  */
-namespace cuvs::preprocessing::quantize::bbq::detail {
+namespace cuvs::preprocessing::quantize::osq::detail {
 
-using cuvs::preprocessing::quantize::bbq::bbq_code_layout;
-using cuvs::preprocessing::quantize::bbq::get_bit_width;
-using cuvs::preprocessing::quantize::bbq::get_encoded_row_length;
+using cuvs::preprocessing::quantize::osq::get_bit_width;
+using cuvs::preprocessing::quantize::osq::get_encoded_row_length;
+using cuvs::preprocessing::quantize::osq::osq_code_layout;
 
 /**
- * Host-resident mirror of the arrays in a BBQ quantizer. The library quantizer is device-only,
+ * Host-resident mirror of the arrays in an OSQ quantizer. The library quantizer is device-only,
  * so the CPU reference implementation and its on-disk cache need their own staging type; it is
- * uploaded by copy_bbq_quantizer_host_to_device and copy_bbq_encoding_host_to_device below.
+ * uploaded by copy_osq_quantizer_host_to_device and copy_osq_encoding_host_to_device below.
  */
 struct host_encoding {
   raft::host_matrix<uint8_t, int64_t> codes;
@@ -58,7 +58,7 @@ struct host_encoding {
   raft::host_vector<float, int64_t> dequant_delta;
   raft::host_vector<float, int64_t> dequant_sum_delta;
   raft::host_vector<float, int64_t> row_norm;
-  bbq_code_layout layout{bbq_code_layout::packed_1b};
+  osq_code_layout layout{osq_code_layout::packed_1b};
   cuvs::distance::DistanceType metric{cuvs::distance::DistanceType::L2Expanded};
   float centroid_norm_sq{};
 };
@@ -217,11 +217,11 @@ inline row_result scalar_quantize(std::vector<float>& vector,
 inline std::vector<uint8_t> pack_codes(const std::vector<uint8_t>& unpacked,
                                        size_t n_rows,
                                        size_t dim,
-                                       bbq_code_layout layout)
+                                       osq_code_layout layout)
 {
   const uint32_t bits     = get_bit_width(layout);
   const size_t row_length = get_encoded_row_length(static_cast<uint32_t>(dim), layout);
-  if (layout == bbq_code_layout::packed_8b || layout == bbq_code_layout::packed_7b) {
+  if (layout == osq_code_layout::packed_8b || layout == osq_code_layout::packed_7b) {
     return unpacked;
   }
 
@@ -230,7 +230,7 @@ inline std::vector<uint8_t> pack_codes(const std::vector<uint8_t>& unpacked,
   for (int64_t row = 0; row < static_cast<int64_t>(n_rows); ++row) {
     auto* output      = packed.data() + static_cast<size_t>(row) * row_length;
     const auto* input = unpacked.data() + static_cast<size_t>(row) * dim;
-    if (layout == bbq_code_layout::packed_4b) {
+    if (layout == osq_code_layout::packed_4b) {
       // Contiguous: dims 2k / 2k+1 share byte k. NOT Lucene packNibbles, which pairs dim i with
       // dim dim/2 + i. A self-join is position-agnostic so either works there, but an asymmetric
       // pair (packed_1b or transposed_2b document promoted to 4-bit width against this query)
@@ -246,7 +246,7 @@ inline std::vector<uint8_t> pack_codes(const std::vector<uint8_t>& unpacked,
     }
     for (size_t d = 0; d < dim; ++d) {
       const uint8_t code = input[d];
-      if (layout == bbq_code_layout::packed_1b) {
+      if (layout == osq_code_layout::packed_1b) {
         for (uint32_t bit = 0; bit < bits; ++bit) {
           const size_t position = d * bits + bit;
           output[position / 8] |=
@@ -268,7 +268,7 @@ inline host_encoding quantize(const float* data,
                               int64_t n_rows,
                               int64_t dim,
                               cuvs::distance::DistanceType metric,
-                              bbq_code_layout layout = bbq_code_layout::packed_8b)
+                              osq_code_layout layout = osq_code_layout::packed_8b)
 {
   const auto bits      = static_cast<uint8_t>(get_bit_width(layout));
   const bool euclidean = metric == cuvs::distance::DistanceType::L2Expanded ||
@@ -333,13 +333,13 @@ inline host_encoding quantize(const float* data,
 }
 
 /** The CPU reference quantizer works in float, so it only ever feeds a float-valued dataset. */
-inline void copy_bbq_quantizer_host_to_device(
+inline void copy_osq_quantizer_host_to_device(
   raft::resources const& res,
   host_encoding const& host_storage,
-  cuvs::preprocessing::quantize::bbq::quantizer_view<float> device)
+  cuvs::preprocessing::quantize::osq::quantizer_view<float> device)
 {
   RAFT_EXPECTS(device.centroid.extent(0) == host_storage.centroid.extent(0),
-               "the device BBQ quantizer does not match the dimension of the host one");
+               "the device OSQ quantizer does not match the dimension of the host one");
   auto stream = raft::resource::get_cuda_stream(res);
   raft::copy(device.centroid.data_handle(),
              host_storage.centroid.data_handle(),
@@ -349,14 +349,14 @@ inline void copy_bbq_quantizer_host_to_device(
 }
 
 /** Uploads the per-row arrays of @p host_storage that make up the encoded rows. */
-inline void copy_bbq_encoding_host_to_device(
+inline void copy_osq_encoding_host_to_device(
   raft::resources const& res,
   host_encoding const& host_storage,
-  cuvs::device_bbq_dataset<float, int64_t>::data_view_type device)
+  cuvs::device_osq_dataset<float, int64_t>::data_view_type device)
 {
   RAFT_EXPECTS(device.codes.extent(0) == host_storage.codes.extent(0) &&
                  device.codes.extent(1) == host_storage.codes.extent(1),
-               "the device BBQ encoding does not match the shape of the host one");
+               "the device OSQ encoding does not match the shape of the host one");
   auto stream = raft::resource::get_cuda_stream(res);
   raft::copy(
     device.codes.data_handle(), host_storage.codes.data_handle(), device.codes.size(), stream);
@@ -390,48 +390,48 @@ inline void copy_bbq_encoding_host_to_device(
              stream);
 }
 
-/** Creates a device BBQ dataset from a host encoding. */
-inline auto to_device_bbq_dataset(raft::resources const& res, host_encoding const& host_storage)
-  -> cuvs::device_bbq_dataset<float, int64_t>
+/** Creates a device OSQ dataset from a host encoding. */
+inline auto to_device_osq_dataset(raft::resources const& res, host_encoding const& host_storage)
+  -> cuvs::device_osq_dataset<float, int64_t>
 {
-  cuvs::preprocessing::quantize::bbq::params params;
+  cuvs::preprocessing::quantize::osq::params params;
   params.layout       = host_storage.layout;
   params.metric       = host_storage.metric;
-  auto device_dataset = cuvs::preprocessing::quantize::bbq::make_device_bbq_dataset(
+  auto device_dataset = cuvs::preprocessing::quantize::osq::make_device_osq_dataset(
     res,
     params,
     host_storage.codes.extent(0),
     static_cast<uint32_t>(host_storage.centroid.extent(0)));
-  copy_bbq_encoding_host_to_device(res, host_storage, device_dataset.data_view());
-  copy_bbq_quantizer_host_to_device(res, host_storage, device_dataset.manifest_view());
+  copy_osq_encoding_host_to_device(res, host_storage, device_dataset.data_view());
+  copy_osq_quantizer_host_to_device(res, host_storage, device_dataset.manifest_view());
   return device_dataset;
 }
 
-struct bbq_layout_token {
+struct osq_layout_token {
   std::string_view token;
-  bbq_code_layout layout;
+  osq_code_layout layout;
 };
 
-// Same convention as my_tests/bbq's CLI tokens: bare N = densely packed (tensor-core-eligible),
+// Same convention as my_tests/osq's CLI tokens: bare N = densely packed (tensor-core-eligible),
 // N + "t" = transposed/bitplane (SIMT). At 1 bit the two coincide, so there is no "1t". There is
 // no densely-packed 2-bit layout at all (packed_2b was retired): transposed_2b is SIMT-only, so
 // "2t" is the only 2-bit token and it is not tensor-core-eligible.
-constexpr bbq_layout_token kBbqLayoutTokens[] = {
-  {"1", bbq_code_layout::packed_1b},
-  {"2t", bbq_code_layout::transposed_2b},
-  {"4", bbq_code_layout::packed_4b},
-  {"4t", bbq_code_layout::transposed_4b},
-  {"7", bbq_code_layout::packed_7b},
-  {"8", bbq_code_layout::packed_8b},
+constexpr osq_layout_token kOsqLayoutTokens[] = {
+  {"1", osq_code_layout::packed_1b},
+  {"2t", osq_code_layout::transposed_2b},
+  {"4", osq_code_layout::packed_4b},
+  {"4t", osq_code_layout::transposed_4b},
+  {"7", osq_code_layout::packed_7b},
+  {"8", osq_code_layout::packed_8b},
 };
 
 /** Parses a layout token. Width follows from the layout (bits=4 is packed_4b vs transposed_4b). */
-inline auto parse_bbq_layout_token(std::string_view token) -> bbq_code_layout
+inline auto parse_osq_layout_token(std::string_view token) -> osq_code_layout
 {
-  for (const auto& t : kBbqLayoutTokens) {
+  for (const auto& t : kOsqLayoutTokens) {
     if (t.token == token) { return t.layout; }
   }
-  RAFT_FAIL("Unknown BBQ layout token '%s'; expected one of 1, 2t, 4, 4t, 7, 8.",
+  RAFT_FAIL("Unknown OSQ layout token '%s'; expected one of 1, 2t, 4, 4t, 7, 8.",
             std::string(token).c_str());
 }
 
@@ -439,28 +439,28 @@ inline auto parse_bbq_layout_token(std::string_view token) -> bbq_code_layout
  * Reject layout pairs NN-Descent cannot serve. Must be kept in sync
  * with the dispatch in GNND<Data_t, Index_t>::local_join (nn_descent.cuh).
  */
-inline void validate_layout_pair(bbq_code_layout query_layout, bbq_code_layout doc_layout)
+inline void validate_layout_pair(osq_code_layout query_layout, osq_code_layout doc_layout)
 {
   if (query_layout == doc_layout) {
-    const bool supported = query_layout == bbq_code_layout::packed_1b ||
-                           query_layout == bbq_code_layout::transposed_2b ||
-                           query_layout == bbq_code_layout::packed_4b ||
-                           query_layout == bbq_code_layout::packed_7b ||
-                           query_layout == bbq_code_layout::packed_8b;
+    const bool supported = query_layout == osq_code_layout::packed_1b ||
+                           query_layout == osq_code_layout::transposed_2b ||
+                           query_layout == osq_code_layout::packed_4b ||
+                           query_layout == osq_code_layout::packed_7b ||
+                           query_layout == osq_code_layout::packed_8b;
     RAFT_EXPECTS(supported,
-                 "Symmetric BBQ NN-Descent has no local-join kernel for layout %d -- "
+                 "Symmetric OSQ NN-Descent has no local-join kernel for layout %d -- "
                  "transposed_4b is only supported as one side of an asymmetric pair.",
                  static_cast<int>(query_layout));
     return;
   }
   const bool supported =
-    (doc_layout == bbq_code_layout::packed_1b && query_layout == bbq_code_layout::packed_4b) ||
-    (doc_layout == bbq_code_layout::packed_1b && query_layout == bbq_code_layout::transposed_2b) ||
-    (doc_layout == bbq_code_layout::packed_1b && query_layout == bbq_code_layout::transposed_4b) ||
-    (doc_layout == bbq_code_layout::transposed_2b &&
-     query_layout == bbq_code_layout::transposed_4b);
+    (doc_layout == osq_code_layout::packed_1b && query_layout == osq_code_layout::packed_4b) ||
+    (doc_layout == osq_code_layout::packed_1b && query_layout == osq_code_layout::transposed_2b) ||
+    (doc_layout == osq_code_layout::packed_1b && query_layout == osq_code_layout::transposed_4b) ||
+    (doc_layout == osq_code_layout::transposed_2b &&
+     query_layout == osq_code_layout::transposed_4b);
   RAFT_EXPECTS(supported,
-               "Asymmetric BBQ NN-Descent supports only (doc, query) layouts of (packed_1b, "
+               "Asymmetric OSQ NN-Descent supports only (doc, query) layouts of (packed_1b, "
                "packed_4b), (packed_1b, transposed_2b), (packed_1b, transposed_4b), or "
                "(transposed_2b, transposed_4b); got (%d, %d).",
                static_cast<int>(doc_layout),
@@ -470,11 +470,11 @@ inline void validate_layout_pair(bbq_code_layout query_layout, bbq_code_layout d
 /** Every parameter that affects the codes is in the name, so the cache self-invalidates. */
 inline auto cache_path(int64_t n_rows,
                        int64_t dim,
-                       bbq_code_layout layout,
+                       osq_code_layout layout,
                        cuvs::distance::DistanceType metric) -> std::string
 {
-  const char* dir = std::getenv("CUVS_BBQ_CACHE_DIR");
-  return std::string{dir != nullptr && dir[0] != '\0' ? dir : "/tmp"} + "/bbq-n" +
+  const char* dir = std::getenv("CUVS_OSQ_CACHE_DIR");
+  return std::string{dir != nullptr && dir[0] != '\0' ? dir : "/tmp"} + "/osq-n" +
          std::to_string(n_rows) + "-d" + std::to_string(dim) + "-b" +
          std::to_string(get_bit_width(layout)) + "-l" + std::to_string(static_cast<int>(layout)) +
          "-m" + std::to_string(static_cast<int>(metric)) + ".bin";
@@ -498,7 +498,7 @@ void for_each_buffer(host_encoding& q, OpT op)
 /** Allocates the arrays of the given shape, leaving their contents undefined. */
 inline auto make_host_encoding(int64_t n_rows,
                                int64_t dim,
-                               bbq_code_layout layout,
+                               osq_code_layout layout,
                                cuvs::distance::DistanceType metric) -> host_encoding
 {
   return host_encoding{raft::make_host_matrix<uint8_t, int64_t>(
@@ -520,7 +520,7 @@ inline auto make_host_encoding(int64_t n_rows,
 inline auto cache_load(const std::string& path,
                        int64_t n_rows,
                        int64_t dim,
-                       bbq_code_layout layout,
+                       osq_code_layout layout,
                        cuvs::distance::DistanceType metric) -> std::optional<host_encoding>
 {
   std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -529,14 +529,14 @@ inline auto cache_load(const std::string& path,
   std::streamoff bytes = 0;
   for_each_buffer(q, [&bytes](void*, size_t n) { bytes += static_cast<std::streamoff>(n); });
   if (f.tellg() != bytes) {
-    RAFT_LOG_WARN("Ignoring BBQ cache of unexpected size: %s", path.c_str());
+    RAFT_LOG_WARN("Ignoring OSQ cache of unexpected size: %s", path.c_str());
     return std::nullopt;
   }
   f.seekg(0);
   for_each_buffer(
     q, [&f](void* p, size_t n) { f.read(static_cast<char*>(p), static_cast<std::streamsize>(n)); });
   if (!f) {
-    RAFT_LOG_WARN("Failed to read BBQ cache, re-quantizing: %s", path.c_str());
+    RAFT_LOG_WARN("Failed to read OSQ cache, re-quantizing: %s", path.c_str());
     return std::nullopt;
   }
   // Cheaper to recompute than to store and validate. dequant_delta/dequant_sum_delta are likewise
@@ -546,7 +546,7 @@ inline auto cache_load(const std::string& path,
     q.centroid_norm_sq += q.centroid(d) * q.centroid(d);
   }
   derive_dequant_factors(q);
-  RAFT_LOG_INFO("Loaded BBQ codes from %s", path.c_str());
+  RAFT_LOG_INFO("Loaded OSQ codes from %s", path.c_str());
   return q;
 }
 
@@ -557,31 +557,31 @@ inline void cache_store(const std::string& path, host_encoding& q)
   {
     std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
     if (!f) {
-      RAFT_LOG_WARN("Cannot write BBQ cache: %s", tmp.c_str());
+      RAFT_LOG_WARN("Cannot write OSQ cache: %s", tmp.c_str());
       return;
     }
     for_each_buffer(q, [&f](void* p, size_t n) {
       f.write(static_cast<const char*>(p), static_cast<std::streamsize>(n));
     });
     if (!f) {
-      RAFT_LOG_WARN("Failed to write BBQ cache: %s", tmp.c_str());
+      RAFT_LOG_WARN("Failed to write OSQ cache: %s", tmp.c_str());
       f.close();
       std::remove(tmp.c_str());
       return;
     }
   }
   if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-    RAFT_LOG_WARN("Cannot move BBQ cache into place: %s", path.c_str());
+    RAFT_LOG_WARN("Cannot move OSQ cache into place: %s", path.c_str());
     std::remove(tmp.c_str());
     return;
   }
-  RAFT_LOG_INFO("Wrote BBQ codes to %s", path.c_str());
+  RAFT_LOG_INFO("Wrote OSQ codes to %s", path.c_str());
 }
 
 inline auto quantize_cached(const float* rows,
                             int64_t n_rows,
                             int64_t dim,
-                            bbq_code_layout layout,
+                            osq_code_layout layout,
                             cuvs::distance::DistanceType metric) -> host_encoding
 {
   const auto path = cache_path(n_rows, dim, layout, metric);
@@ -592,7 +592,7 @@ inline auto quantize_cached(const float* rows,
 }
 
 /**
- * Quantize host-resident @p rows in @p layout and upload the codes, ready for a BBQ build.
+ * Quantize host-resident @p rows in @p layout and upload the codes, ready for an OSQ build.
  *
  * An asymmetric build quantizes the rows twice, once per side: every encoding takes its centroid
  * from the host mean of the rows, so the two hold the same one.
@@ -602,10 +602,10 @@ inline auto quantize_to_device(raft::resources const& res,
                                int64_t n_rows,
                                int64_t dim,
                                cuvs::distance::DistanceType metric,
-                               bbq_code_layout layout) -> cuvs::device_bbq_dataset<float, int64_t>
+                               osq_code_layout layout) -> cuvs::device_osq_dataset<float, int64_t>
 {
   const auto encoding = quantize_cached(rows, n_rows, dim, layout, metric);
-  auto dataset        = to_device_bbq_dataset(res, encoding);
+  auto dataset        = to_device_osq_dataset(res, encoding);
   // The uploads are stream-ordered against the host encoding, which dies with this frame.
   raft::resource::sync_stream(res);
   return dataset;
@@ -616,8 +616,8 @@ inline auto quantize_to_device(raft::resources const& res,
                                int64_t n_rows,
                                int64_t dim,
                                cuvs::distance::DistanceType metric,
-                               std::string_view token) -> cuvs::device_bbq_dataset<float, int64_t>
+                               std::string_view token) -> cuvs::device_osq_dataset<float, int64_t>
 {
-  return quantize_to_device(res, rows, n_rows, dim, metric, parse_bbq_layout_token(token));
+  return quantize_to_device(res, rows, n_rows, dim, metric, parse_osq_layout_token(token));
 }
-}  // namespace cuvs::preprocessing::quantize::bbq::detail
+}  // namespace cuvs::preprocessing::quantize::osq::detail

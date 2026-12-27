@@ -533,13 +533,13 @@ Usage example:
 
 **Additional overload:** `neighbors::nn_descent::build`
 
-Build an NN-Descent index directly from a device-resident BBQ dataset, optionally against a second, wider encoding of the same rows.
+Build an NN-Descent index directly from a device-resident OSQ dataset, optionally against a second, wider encoding of the same rows.
 
 ```cpp
 auto build(raft::resources const& res,
 index_params const& params,
-cuvs::neighbors::device_bbq_dataset_view<float, int64_t> dataset,
-std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> dataset_query =
+cuvs::neighbors::device_osq_dataset_view<float, int64_t> dataset,
+std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> dataset_query =
 std::nullopt,
 std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph =
 std::nullopt) -> cuvs::neighbors::nn_descent::index<uint32_t>;
@@ -555,8 +555,8 @@ Supported metrics are L2Expanded, L2SqrtExpanded, CosineExpanded, and InnerProdu
 | --- | --- | --- | --- |
 | `res` |  | `raft::resources const&` | raft resources |
 | `params` |  | [`index_params const&`](/api-reference/cpp-api-neighbors-nn-descent#neighbors-nn-descent-index-params) | NN-Descent build parameters |
-| `dataset` |  | `cuvs::neighbors::device_bbq_dataset_view<float, int64_t>` | BBQ codes and correction terms read on the document side, in device memory |
-| `dataset_query` |  | `std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>>` | optional BBQ codes and correction terms read on the query side, in device memory<br />Default: `std::nullopt`. |
+| `dataset` |  | `cuvs::neighbors::device_osq_dataset_view<float, int64_t>` | OSQ codes and correction terms read on the document side, in device memory |
+| `dataset_query` |  | `std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>>` | optional OSQ codes and correction terms read on the query side, in device memory<br />Default: `std::nullopt`. |
 | `graph` |  | `std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>>` | optional caller-owned host graph<br />Default: `std::nullopt`. |
 
 **Returns**
@@ -565,19 +565,19 @@ Supported metrics are L2Expanded, L2SqrtExpanded, CosineExpanded, and InnerProdu
 
 **Additional overload:** `neighbors::nn_descent::build`
 
-cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt; dataset,
+cuvs::neighbors::device_osq_dataset_view&lt;float, int64_t&gt; dataset,
 
 ```cpp
 auto build(raft::resources const& res,
 index_params const& params,
-cuvs::neighbors::device_bbq_dataset_view<half, int64_t> dataset,
-std::optional<cuvs::neighbors::device_bbq_dataset_view<half, int64_t>> dataset_query =
+cuvs::neighbors::device_osq_dataset_view<half, int64_t> dataset,
+std::optional<cuvs::neighbors::device_osq_dataset_view<half, int64_t>> dataset_query =
 std::nullopt,
 std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph =
 std::nullopt) -> cuvs::neighbors::nn_descent::index<uint32_t>;
 ```
 
-std::optional&lt;cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt;&gt; dataset_query, std::optional&lt;raft::host_matrix_view&lt;uint32_t, int64_t, raft::row_major&gt;&gt; graph)
+std::optional&lt;cuvs::neighbors::device_osq_dataset_view&lt;float, int64_t&gt;&gt; dataset_query, std::optional&lt;raft::host_matrix_view&lt;uint32_t, int64_t, raft::row_major&gt;&gt; graph)
 
 **Parameters**
 
@@ -585,8 +585,8 @@ std::optional&lt;cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt;&
 | --- | --- | --- | --- |
 | `res` |  | `raft::resources const&` |  |
 | `params` |  | [`index_params const&`](/api-reference/cpp-api-neighbors-nn-descent#neighbors-nn-descent-index-params) |  |
-| `dataset` |  | `cuvs::neighbors::device_bbq_dataset_view<half, int64_t>` |  |
-| `dataset_query` |  | `std::optional<cuvs::neighbors::device_bbq_dataset_view<half, int64_t>>` | Default: `std::nullopt`. |
+| `dataset` |  | `cuvs::neighbors::device_osq_dataset_view<half, int64_t>` |  |
+| `dataset_query` |  | `std::optional<cuvs::neighbors::device_osq_dataset_view<half, int64_t>>` | Default: `std::nullopt`. |
 | `graph` |  | `std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>>` | Default: `std::nullopt`. |
 
 **Returns**
@@ -595,19 +595,19 @@ std::optional&lt;cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt;&
 
 **Additional overload:** `neighbors::nn_descent::build`
 
-cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt; dataset,
+cuvs::neighbors::device_osq_dataset_view&lt;float, int64_t&gt; dataset,
 
 ```cpp
 auto build(raft::resources const& res,
 index_params const& params,
-cuvs::neighbors::device_bbq_dataset_view<int8_t, int64_t> dataset,
-std::optional<cuvs::neighbors::device_bbq_dataset_view<int8_t, int64_t>> dataset_query =
+cuvs::neighbors::device_osq_dataset_view<int8_t, int64_t> dataset,
+std::optional<cuvs::neighbors::device_osq_dataset_view<int8_t, int64_t>> dataset_query =
 std::nullopt,
 std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph =
 std::nullopt) -> cuvs::neighbors::nn_descent::index<uint32_t>;
 ```
 
-std::optional&lt;cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt;&gt; dataset_query, std::optional&lt;raft::host_matrix_view&lt;uint32_t, int64_t, raft::row_major&gt;&gt; graph)
+std::optional&lt;cuvs::neighbors::device_osq_dataset_view&lt;float, int64_t&gt;&gt; dataset_query, std::optional&lt;raft::host_matrix_view&lt;uint32_t, int64_t, raft::row_major&gt;&gt; graph)
 
 **Parameters**
 
@@ -615,8 +615,8 @@ std::optional&lt;cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt;&
 | --- | --- | --- | --- |
 | `res` |  | `raft::resources const&` |  |
 | `params` |  | [`index_params const&`](/api-reference/cpp-api-neighbors-nn-descent#neighbors-nn-descent-index-params) |  |
-| `dataset` |  | `cuvs::neighbors::device_bbq_dataset_view<int8_t, int64_t>` |  |
-| `dataset_query` |  | `std::optional<cuvs::neighbors::device_bbq_dataset_view<int8_t, int64_t>>` | Default: `std::nullopt`. |
+| `dataset` |  | `cuvs::neighbors::device_osq_dataset_view<int8_t, int64_t>` |  |
+| `dataset_query` |  | `std::optional<cuvs::neighbors::device_osq_dataset_view<int8_t, int64_t>>` | Default: `std::nullopt`. |
 | `graph` |  | `std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>>` | Default: `std::nullopt`. |
 
 **Returns**
@@ -625,19 +625,19 @@ std::optional&lt;cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt;&
 
 **Additional overload:** `neighbors::nn_descent::build`
 
-cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt; dataset,
+cuvs::neighbors::device_osq_dataset_view&lt;float, int64_t&gt; dataset,
 
 ```cpp
 auto build(raft::resources const& res,
 index_params const& params,
-cuvs::neighbors::device_bbq_dataset_view<uint8_t, int64_t> dataset,
-std::optional<cuvs::neighbors::device_bbq_dataset_view<uint8_t, int64_t>> dataset_query =
+cuvs::neighbors::device_osq_dataset_view<uint8_t, int64_t> dataset,
+std::optional<cuvs::neighbors::device_osq_dataset_view<uint8_t, int64_t>> dataset_query =
 std::nullopt,
 std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>> graph =
 std::nullopt) -> cuvs::neighbors::nn_descent::index<uint32_t>;
 ```
 
-std::optional&lt;cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt;&gt; dataset_query, std::optional&lt;raft::host_matrix_view&lt;uint32_t, int64_t, raft::row_major&gt;&gt; graph)
+std::optional&lt;cuvs::neighbors::device_osq_dataset_view&lt;float, int64_t&gt;&gt; dataset_query, std::optional&lt;raft::host_matrix_view&lt;uint32_t, int64_t, raft::row_major&gt;&gt; graph)
 
 **Parameters**
 
@@ -645,8 +645,8 @@ std::optional&lt;cuvs::neighbors::device_bbq_dataset_view&lt;float, int64_t&gt;&
 | --- | --- | --- | --- |
 | `res` |  | `raft::resources const&` |  |
 | `params` |  | [`index_params const&`](/api-reference/cpp-api-neighbors-nn-descent#neighbors-nn-descent-index-params) |  |
-| `dataset` |  | `cuvs::neighbors::device_bbq_dataset_view<uint8_t, int64_t>` |  |
-| `dataset_query` |  | `std::optional<cuvs::neighbors::device_bbq_dataset_view<uint8_t, int64_t>>` | Default: `std::nullopt`. |
+| `dataset` |  | `cuvs::neighbors::device_osq_dataset_view<uint8_t, int64_t>` |  |
+| `dataset_query` |  | `std::optional<cuvs::neighbors::device_osq_dataset_view<uint8_t, int64_t>>` | Default: `std::nullopt`. |
 | `graph` |  | `std::optional<raft::host_matrix_view<uint32_t, int64_t, raft::row_major>>` | Default: `std::nullopt`. |
 
 **Returns**

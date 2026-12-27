@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include <cuvs/core/dataset/bbq.hpp>
+#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/distance/distance.hpp>
 #include <cuvs/neighbors/common.hpp>
 
@@ -23,26 +23,26 @@
 #include <type_traits>
 #include <vector>
 
-namespace cuvs::preprocessing::quantize::bbq::detail {
+namespace cuvs::preprocessing::quantize::osq::detail {
 
-/** The read-only view of a BBQ dataset, as the algorithms take it. */
+/** The read-only view of an OSQ dataset, as the algorithms take it. */
 template <typename DataT>
-using bbq_dataset_view_t = cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t>;
-/** The read-only encoded rows of a BBQ dataset, as the kernels read them. */
-using bbq_encoding_view_t = typename bbq_dataset_view_t<float>::data_view_type;
+using osq_dataset_view_t = cuvs::neighbors::device_osq_dataset_view<DataT, int64_t>;
+/** The read-only encoded rows of an OSQ dataset, as the kernels read them. */
+using osq_encoding_view_t = typename osq_dataset_view_t<float>::data_view_type;
 
 /**
  * The asymmetric (document, query) layout pairs the distance kernels compute: a packed_1b document
  * against a packed_4b (tensor core), transposed_2b or transposed_4b query, and a transposed_2b
  * document against a transposed_4b query (SIMT).
  */
-constexpr auto is_asymmetric_layout_pair(bbq_code_layout document, bbq_code_layout query) noexcept
+constexpr auto is_asymmetric_layout_pair(osq_code_layout document, osq_code_layout query) noexcept
   -> bool
 {
-  return (document == bbq_code_layout::packed_1b &&
-          (query == bbq_code_layout::packed_4b || query == bbq_code_layout::transposed_2b ||
-           query == bbq_code_layout::transposed_4b)) ||
-         (document == bbq_code_layout::transposed_2b && query == bbq_code_layout::transposed_4b);
+  return (document == osq_code_layout::packed_1b &&
+          (query == osq_code_layout::packed_4b || query == osq_code_layout::transposed_2b ||
+           query == osq_code_layout::transposed_4b)) ||
+         (document == osq_code_layout::transposed_2b && query == osq_code_layout::transposed_4b);
 }
 
 /**
@@ -56,9 +56,9 @@ void check_same_quantizer(raft::resources const& res,
                           const quantizer_view<const DataT>& query)
 {
   RAFT_EXPECTS(document.metric == query.metric,
-               "BBQ: the document and query datasets were encoded for different metrics");
+               "OSQ: the document and query datasets were encoded for different metrics");
   RAFT_EXPECTS(document.dim() == query.dim(),
-               "BBQ: the document and query centroids have different dimensions");
+               "OSQ: the document and query centroids have different dimensions");
 }
 
 /**
@@ -67,17 +67,17 @@ void check_same_quantizer(raft::resources const& res,
  */
 template <typename DataT>
 void check_asymmetric_pair(raft::resources const& res,
-                           const bbq_dataset_view_t<DataT>& document,
-                           const bbq_dataset_view_t<DataT>& query)
+                           const osq_dataset_view_t<DataT>& document,
+                           const osq_dataset_view_t<DataT>& query)
 {
   const auto document_quantizer = document.manifest_view();
   const auto query_quantizer    = query.manifest_view();
   RAFT_EXPECTS(is_asymmetric_layout_pair(document_quantizer.layout, query_quantizer.layout),
-               "BBQ: (document layout %d, query layout %d) is not a supported asymmetric pair",
+               "OSQ: (document layout %d, query layout %d) is not a supported asymmetric pair",
                static_cast<int>(document_quantizer.layout),
                static_cast<int>(query_quantizer.layout));
   RAFT_EXPECTS(document.n_rows() == query.n_rows(),
-               "BBQ: the document and query datasets do not encode the same rows");
+               "OSQ: the document and query datasets do not encode the same rows");
   check_same_quantizer<DataT>(res, document_quantizer, query_quantizer);
 }
 
@@ -88,7 +88,7 @@ void check_asymmetric_pair(raft::resources const& res,
 // Encoded row length of an encoding, and the bit planes its layout slices a row into.
 // --------------------------------------------------------------------------
 
-_RAFT_HOST_DEVICE constexpr uint32_t get_encoded_row_length(const bbq_encoding_view_t& encoding)
+_RAFT_HOST_DEVICE constexpr uint32_t get_encoded_row_length(const osq_encoding_view_t& encoding)
 {
   return static_cast<uint32_t>(encoding.codes.extent(1));
 }
@@ -98,11 +98,11 @@ _RAFT_HOST_DEVICE constexpr uint32_t get_encoded_row_length(const bbq_encoding_v
  * ones are a single dense plane. This is all the tiling and the cross-plane inner products need
  * to know about a layout.
  */
-_RAFT_HOST_DEVICE constexpr int get_code_planes(const bbq_code_layout layout)
+_RAFT_HOST_DEVICE constexpr int get_code_planes(const osq_code_layout layout)
 {
   switch (layout) {
-    case bbq_code_layout::transposed_2b: return 2;
-    case bbq_code_layout::transposed_4b: return 4;
+    case osq_code_layout::transposed_2b: return 2;
+    case osq_code_layout::transposed_4b: return 4;
     default: return 1;
   }
 }
@@ -266,22 +266,22 @@ __device__ __forceinline__ uint32_t code_inner_product_1b_x_packed_4b(const uint
  * query is bit-sliced against a bit-sliced document. The local join calls this with constant
  * layouts and row width, so once inlined the dispatch and the byte tails fold away.
  *
- * The uint32_t result bounds every BBQ layout to 66,050 dimensions: the worst case is
+ * The uint32_t result bounds every OSQ layout to 66,050 dimensions: the worst case is
  * `packed_8b`, where `dim * 255 * 255` must not exceed UINT32_MAX.
  */
 __device__ __forceinline__ uint32_t code_inner_product(const uint8_t* row_document,
-                                                       const bbq_code_layout document_layout,
+                                                       const osq_code_layout document_layout,
                                                        const uint8_t* row_query,
-                                                       const bbq_code_layout query_layout,
+                                                       const osq_code_layout query_layout,
                                                        const size_t document_row_bytes)
 {
   switch (query_layout) {
-    case bbq_code_layout::packed_4b:
-      return document_layout == bbq_code_layout::packed_1b
+    case osq_code_layout::packed_4b:
+      return document_layout == osq_code_layout::packed_1b
                ? code_inner_product_1b_x_packed_4b(row_document, row_query, document_row_bytes)
                : code_inner_product_packed_4b(row_document, row_query, document_row_bytes);
-    case bbq_code_layout::packed_7b:
-    case bbq_code_layout::packed_8b:
+    case osq_code_layout::packed_7b:
+    case osq_code_layout::packed_8b:
       assert(document_layout == query_layout);
       return code_inner_product_packed_8b(
         row_document,
@@ -305,36 +305,36 @@ __device__ __forceinline__ uint32_t code_inner_product(const uint8_t* row_docume
 // Turns a raw code inner product into a final float distance.
 // --------------------------------------------------------------------------
 
-// Per-row dequantization terms needed by bbq_calculate_metric.
+// Per-row dequantization terms needed by osq_calculate_metric.
 // row_norm is read directly from the encoding view instead,
-// since register pressure in the BBQ local-join kernels is already tight.
-struct bbq_dequant_factors {
+// since register pressure in the OSQ local-join kernels is already tight.
+struct osq_dequant_factors {
   float lower;
   float delta;
   float sum_delta;
   float corrections;
 };
 
-__device__ __forceinline__ bbq_dequant_factors
-get_dequant_factors(const bbq_encoding_view_t& encoding, int64_t row)
+__device__ __forceinline__ osq_dequant_factors
+get_dequant_factors(const osq_encoding_view_t& encoding, int64_t row)
 {
-  return bbq_dequant_factors{encoding.lower_intervals(row),
+  return osq_dequant_factors{encoding.lower_intervals(row),
                              encoding.dequant_delta(row),
                              encoding.dequant_sum_delta(row),
                              encoding.additional_corrections(row)};
 }
 
-// Converts one raw BBQ dot product into a final (post-epilogue) float distance, given both
+// Converts one raw OSQ dot product into a final (post-epilogue) float distance, given both
 // operands' precomputed dequant factors. Evaluated exactly once per matrix cell
 // centroid_norm_sq/row_norm come directly from quantizer/encoding_view rather
 // than being passed separately, since every caller reads them the same id-indexed way -- row_norm
 // is only read for CosineExpanded (skipped entirely otherwise).
 template <typename DataT, typename Index_t, typename DistEpilogue_t>
-__device__ __forceinline__ float bbq_calculate_metric(uint32_t raw,
-                                                      const bbq_dequant_factors& doc_factors,
-                                                      const bbq_dequant_factors& query_factors,
-                                                      const bbq_encoding_view_t& encoding_document,
-                                                      const bbq_encoding_view_t& encoding_query,
+__device__ __forceinline__ float osq_calculate_metric(uint32_t raw,
+                                                      const osq_dequant_factors& doc_factors,
+                                                      const osq_dequant_factors& query_factors,
+                                                      const osq_encoding_view_t& encoding_document,
+                                                      const osq_encoding_view_t& encoding_query,
                                                       const quantizer_view<const DataT>& quantizer,
                                                       cuvs::distance::DistanceType metric,
                                                       DistEpilogue_t dist_epilogue,
@@ -370,4 +370,4 @@ __device__ __forceinline__ float bbq_calculate_metric(uint32_t raw,
 
 #endif  // __CUDACC__
 
-}  // namespace cuvs::preprocessing::quantize::bbq::detail
+}  // namespace cuvs::preprocessing::quantize::osq::detail

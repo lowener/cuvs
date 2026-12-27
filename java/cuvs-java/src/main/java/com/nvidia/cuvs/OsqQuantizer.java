@@ -7,12 +7,12 @@ package com.nvidia.cuvs;
 import java.util.Objects;
 
 /**
- * Caller-owned tensors describing one encoded BBQ dataset representation.
+ * Caller-owned tensors describing one encoded OSQ dataset representation.
  *
  * <p>The index stores views over these matrices rather than copying them, so they must stay open
  * for as long as any index built from them is in use.
  */
-public final class BbqQuantizer {
+public final class OsqQuantizer {
   public enum CodeLayout {
     PACKED_1B(0),
     TRANSPOSED_2B(1),
@@ -41,7 +41,7 @@ public final class BbqQuantizer {
   private final CagraIndexParams.CuvsDistanceType metric;
   private final float centroidNormSq;
 
-  private BbqQuantizer(Builder builder) {
+  private OsqQuantizer(Builder builder) {
     codes = Objects.requireNonNull(builder.codes, "codes");
     lowerIntervals = Objects.requireNonNull(builder.lowerIntervals, "lowerIntervals");
     upperIntervals = Objects.requireNonNull(builder.upperIntervals, "upperIntervals");
@@ -188,8 +188,8 @@ public final class BbqQuantizer {
       return this;
     }
 
-    public BbqQuantizer build() {
-      return new BbqQuantizer(this);
+    public OsqQuantizer build() {
+      return new OsqQuantizer(this);
     }
   }
 }

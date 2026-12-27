@@ -453,18 +453,18 @@ void build_knn_graph(
 }
 
 /**
- * Builds the kNN graph of the rows of @p document from their BBQ codes: symmetric distances
+ * Builds the kNN graph of the rows of @p document from their OSQ codes: symmetric distances
  * between the codes of @p document, or asymmetric ones against the codes of @p query when given.
  */
 template <typename DataT, typename IdxT>
 void build_knn_graph(raft::resources const& res,
-                     cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t> document,
-                     std::optional<cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t>> query,
+                     cuvs::neighbors::device_osq_dataset_view<DataT, int64_t> document,
+                     std::optional<cuvs::neighbors::device_osq_dataset_view<DataT, int64_t>> query,
                      raft::host_matrix_view<IdxT, int64_t, raft::row_major> knn_graph,
                      cuvs::neighbors::nn_descent::index_params build_params)
 {
   raft::common::nvtx::range<cuvs::common::nvtx::domain::cuvs> fun_scope(
-    "cagra::build_knn_graph<NN-DESCENT,BBQ>(%zu, %zu, %u)",
+    "cagra::build_knn_graph<NN-DESCENT,OSQ>(%zu, %zu, %u)",
     size_t(document.n_rows()),
     size_t(document.dim()),
     size_t(knn_graph.extent(1)));
@@ -484,7 +484,7 @@ void build_knn_graph(raft::resources const& res,
       nn_descent_idx.graph().extent(0),
       nn_descent_idx.graph().extent(1));
 
-  cuvs::neighbors::cagra::detail::graph::sort_knn_graph_bbq(
+  cuvs::neighbors::cagra::detail::graph::sort_knn_graph_osq(
     res, build_params.metric, document, query.value_or(document), knn_graph_internal);
 }
 
@@ -1326,7 +1326,7 @@ auto build_from_device_matrix(raft::resources const& res,
   return idx;
 }
 
-[[nodiscard]] inline auto resolve_bbq_knn_graph_build_params(index_params const& params,
+[[nodiscard]] inline auto resolve_osq_knn_graph_build_params(index_params const& params,
                                                              size_t intermediate_degree)
   -> cuvs::neighbors::nn_descent::index_params
 {
@@ -1357,42 +1357,42 @@ auto build_from_device_matrix(raft::resources const& res,
 }
 
 /**
- * Build from a device-resident BBQ-quantized dataset: the whole graph construction runs on the
+ * Build from a device-resident OSQ-quantized dataset: the whole graph construction runs on the
  * compressed codes, of @p dataset alone or of @p dataset against the wider codes of @p query.
  * The index refers to @p dataset.
  *
- * The returned index cannot be searched, because CAGRA has no BBQ search kernels. Pass an
+ * The returned index cannot be searched, because CAGRA has no OSQ search kernels. Pass an
  * uncompressed device-padded dataset to `cagra::update_dataset` to obtain a searchable index over
  * the same graph.
  */
 template <typename T, typename IdxT, typename DatasetViewT>
-  requires cuvs::neighbors::is_device_bbq_dataset_view_v<DatasetViewT>
-auto build_from_bbq_dataset(raft::resources const& res,
+  requires cuvs::neighbors::is_device_osq_dataset_view_v<DatasetViewT>
+auto build_from_osq_dataset(raft::resources const& res,
                             const index_params& params,
                             DatasetViewT const& dataset,
                             std::optional<DatasetViewT> query = std::nullopt)
   -> cuvs::neighbors::cagra::index<T, IdxT, DatasetViewT>
 {
-  RAFT_EXPECTS(dataset.n_rows() > 0, "cagra::build: the BBQ dataset is empty.");
+  RAFT_EXPECTS(dataset.n_rows() > 0, "cagra::build: the OSQ dataset is empty.");
   RAFT_EXPECTS(params.metric == cuvs::distance::DistanceType::L2Expanded ||
                  params.metric == cuvs::distance::DistanceType::L2SqrtExpanded ||
                  params.metric == cuvs::distance::DistanceType::CosineExpanded ||
                  params.metric == cuvs::distance::DistanceType::InnerProduct,
-               "cagra::build: a BBQ-quantized dataset supports L2Expanded, L2SqrtExpanded, "
+               "cagra::build: an OSQ-quantized dataset supports L2Expanded, L2SqrtExpanded, "
                "CosineExpanded, and InnerProduct.");
   RAFT_EXPECTS(std::holds_alternative<std::monostate>(params.graph_build_params) ||
                  std::holds_alternative<cagra::graph_build_params::nn_descent_params>(
                    params.graph_build_params),
-               "cagra::build: a BBQ-quantized dataset requires nn-descent graph construction.");
+               "cagra::build: an OSQ-quantized dataset requires nn-descent graph construction.");
 
   size_t intermediate_degree = params.intermediate_graph_degree;
   size_t graph_degree        = params.graph_degree;
   common::nvtx::range<common::nvtx::domain::cuvs> function_scope(
-    "cagra::detail::build_from_bbq_dataset(%zu, %zu)", intermediate_degree, graph_degree);
+    "cagra::detail::build_from_osq_dataset(%zu, %zu)", intermediate_degree, graph_degree);
   auto const n_rows = static_cast<int64_t>(dataset.n_rows());
   check_graph_degree<T, IdxT>(intermediate_degree, graph_degree, static_cast<size_t>(n_rows));
 
-  auto nn_descent_params = resolve_bbq_knn_graph_build_params(params, intermediate_degree);
+  auto nn_descent_params = resolve_osq_knn_graph_build_params(params, intermediate_degree);
   nn_descent_params.return_distances = false;
 
   auto cagra_graph = [&]() -> raft::host_matrix<IdxT, int64_t> {

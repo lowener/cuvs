@@ -188,7 +188,7 @@ public class CagraIndexDeprecatedBuilderIT extends CuVSTestCase {
           () ->
               CagraIndex.newBuilder(resources)
                   .from(empty)
-                  .withBbqDataset(CagraIndexBuilderIT.quantizer(BbqQuantizer.CodeLayout.PACKED_1B))
+                  .withOsqDataset(CagraIndexBuilderIT.quantizer(OsqQuantizer.CodeLayout.PACKED_1B))
                   .build());
       assertIgnoredWhenLoading(
           () -> CagraIndex.newBuilder(resources).from(empty).withIndexParams(params()).build());
@@ -218,8 +218,8 @@ public class CagraIndexDeprecatedBuilderIT extends CuVSTestCase {
                       .from(matrix)
                       .withDataset(matrix)
                       .withIndexParams(params())
-                      .withBbqDataset(
-                          CagraIndexBuilderIT.quantizer(BbqQuantizer.CodeLayout.PACKED_1B))
+                      .withOsqDataset(
+                          CagraIndexBuilderIT.quantizer(OsqQuantizer.CodeLayout.PACKED_1B))
                       .build());
       assertTrue(failure.getMessage(), failure.getMessage().contains("fromGraph"));
     }

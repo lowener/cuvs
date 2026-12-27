@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include <cuvs/core/dataset/bbq.hpp>
+#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/distance/distance.hpp>
 
 #include <raft/core/device_mdarray.hpp>
@@ -28,7 +28,7 @@
 #include <limits>
 #include <utility>
 
-namespace cuvs::preprocessing::quantize::bbq::detail {
+namespace cuvs::preprocessing::quantize::osq::detail {
 
 // The initial interval is set to the minimum MSE grid for each number of bits.
 // These starting points are derintervaled from the optimal MSE grid for a uniform distribution.
@@ -257,7 +257,7 @@ __device__ inline float2 optimize_intervals(float2 interval,
  * (transposed_4b). packed_4b is a special case and doesn't follow Lucene's packNibbles: it packs
  * dimensions contiguously.
  */
-template <bbq_code_layout Layout>
+template <osq_code_layout Layout>
 __device__ inline void write_code_group(uint8_t* code_row,
                                         uint32_t dim,
                                         uint32_t base,
@@ -267,9 +267,9 @@ __device__ inline void write_code_group(uint8_t* code_row,
   const uint32_t lane     = raft::laneId();
   const uint32_t d        = base + lane;
 
-  if constexpr (Layout == bbq_code_layout::packed_8b || Layout == bbq_code_layout::packed_7b) {
+  if constexpr (Layout == osq_code_layout::packed_8b || Layout == osq_code_layout::packed_7b) {
     if (d < dim) { code_row[d] = static_cast<uint8_t>(code); }
-  } else if constexpr (Layout == bbq_code_layout::packed_4b) {
+  } else if constexpr (Layout == osq_code_layout::packed_4b) {
     // Contiguous pairing: dims 2k and 2k+1 share byte k, high nibble first.
     // An odd dim leaves the low nibble of its last byte zero: the lane past the end passes code 0.
     const uint32_t low = __shfl_down_sync(0xffffffffu, code, 1);
@@ -304,7 +304,7 @@ struct quantizer_output {
 };
 
 /** One warp per row: find the row's interval, then quantize and pack the row against it. */
-template <bbq_code_layout Layout, typename MathT>
+template <osq_code_layout Layout, typename MathT>
 __global__ void quantize_kernel(
   raft::device_matrix_view<const float, int64_t, raft::row_major> dataset,
   const float* centroid,
@@ -376,9 +376,9 @@ __global__ void quantize_kernel(
 constexpr int kQuantizeBlockSize        = 128;
 constexpr int64_t kQuantizeRowsPerBlock = kQuantizeBlockSize / raft::WarpSize;
 
-template <bbq_code_layout Layout>
+template <osq_code_layout Layout>
 void launch_quantize_kernel(raft::resources const& res,
-                            const cuvs::preprocessing::quantize::bbq::params& params,
+                            const cuvs::preprocessing::quantize::osq::params& params,
                             raft::device_matrix_view<const float, int64_t, raft::row_major> dataset,
                             const float* centroid,
                             quantizer_output out)
@@ -403,33 +403,33 @@ void launch_quantize_kernel(raft::resources const& res,
 }
 
 inline void quantize_rows(raft::resources const& res,
-                          const cuvs::preprocessing::quantize::bbq::params& params,
-                          bbq_code_layout layout,
+                          const cuvs::preprocessing::quantize::osq::params& params,
+                          osq_code_layout layout,
                           raft::device_matrix_view<const float, int64_t, raft::row_major> dataset,
                           const float* centroid,
                           quantizer_output out)
 {
   switch (layout) {
-    case bbq_code_layout::packed_1b:
-      return launch_quantize_kernel<bbq_code_layout::packed_1b>(
+    case osq_code_layout::packed_1b:
+      return launch_quantize_kernel<osq_code_layout::packed_1b>(
         res, params, dataset, centroid, out);
-    case bbq_code_layout::transposed_2b:
-      return launch_quantize_kernel<bbq_code_layout::transposed_2b>(
+    case osq_code_layout::transposed_2b:
+      return launch_quantize_kernel<osq_code_layout::transposed_2b>(
         res, params, dataset, centroid, out);
-    case bbq_code_layout::transposed_4b:
-      return launch_quantize_kernel<bbq_code_layout::transposed_4b>(
+    case osq_code_layout::transposed_4b:
+      return launch_quantize_kernel<osq_code_layout::transposed_4b>(
         res, params, dataset, centroid, out);
-    case bbq_code_layout::packed_4b:
-      return launch_quantize_kernel<bbq_code_layout::packed_4b>(
+    case osq_code_layout::packed_4b:
+      return launch_quantize_kernel<osq_code_layout::packed_4b>(
         res, params, dataset, centroid, out);
-    case bbq_code_layout::packed_7b:
-      return launch_quantize_kernel<bbq_code_layout::packed_7b>(
+    case osq_code_layout::packed_7b:
+      return launch_quantize_kernel<osq_code_layout::packed_7b>(
         res, params, dataset, centroid, out);
-    case bbq_code_layout::packed_8b:
-      return launch_quantize_kernel<bbq_code_layout::packed_8b>(
+    case osq_code_layout::packed_8b:
+      return launch_quantize_kernel<osq_code_layout::packed_8b>(
         res, params, dataset, centroid, out);
   }
-  RAFT_FAIL("Unknown BBQ code layout %d", static_cast<int>(layout));
+  RAFT_FAIL("Unknown OSQ code layout %d", static_cast<int>(layout));
 }
 
 /**
@@ -442,9 +442,9 @@ inline void build(raft::resources const& res,
   using DataT       = float;
   const auto n_rows = dataset.extent(0);
   const auto dim    = dataset.extent(1);
-  RAFT_EXPECTS(n_rows > 0 && dim > 0, "BBQ build needs a non-empty dataset");
+  RAFT_EXPECTS(n_rows > 0 && dim > 0, "OSQ build needs a non-empty dataset");
   RAFT_EXPECTS(dim == static_cast<int64_t>(quant.dim()),
-               "BBQ build: the dataset has %lld dimensions, the quantizer has room for %u",
+               "OSQ build: the dataset has %lld dimensions, the quantizer has room for %u",
                static_cast<long long>(dim),
                quant.dim());
 
@@ -456,16 +456,16 @@ inline void build(raft::resources const& res,
 }
 
 /**
- * Allocates an uninitialized BBQ dataset of @p n_rows rows of @p dim components, encoded in
+ * Allocates an uninitialized OSQ dataset of @p n_rows rows of @p dim components, encoded in
  * the layout of @p params for its metric.
  */
 inline auto make_dataset(raft::resources const& res,
-                         const cuvs::preprocessing::quantize::bbq::params& params,
+                         const cuvs::preprocessing::quantize::osq::params& params,
                          int64_t n_rows,
-                         uint32_t dim) -> cuvs::device_bbq_dataset<float, int64_t>
+                         uint32_t dim) -> cuvs::device_osq_dataset<float, int64_t>
 {
-  RAFT_EXPECTS(n_rows >= 0 && dim > 0, "a BBQ dataset needs a non-negative row count and a dim");
-  using data_type = typename cuvs::device_bbq_dataset<float, int64_t>::data_type;
+  RAFT_EXPECTS(n_rows >= 0 && dim > 0, "an OSQ dataset needs a non-negative row count and a dim");
+  using data_type = typename cuvs::device_osq_dataset<float, int64_t>::data_type;
   data_type data{raft::make_device_matrix<uint8_t, int64_t>(
                    res, n_rows, get_encoded_row_length(dim, params.layout)),
                  raft::make_device_vector<float, int64_t>(res, n_rows),
@@ -475,20 +475,20 @@ inline auto make_dataset(raft::resources const& res,
                  raft::make_device_vector<float, int64_t>(res, n_rows),
                  raft::make_device_vector<float, int64_t>(res, n_rows),
                  raft::make_device_vector<float, int64_t>(res, n_rows)};
-  return cuvs::device_bbq_dataset<float, int64_t>{
+  return cuvs::device_osq_dataset<float, int64_t>{
     std::move(data), quantizer<float>{res, dim, params.layout, params.metric}};
 }
 
 /** Checks that @p encoding holds @p n_rows rows of @p dim components encoded in @p layout. */
 template <typename EncodingT>
 void check_encoding_shape(const EncodingT& encoding,
-                          bbq_code_layout layout,
+                          osq_code_layout layout,
                           int64_t n_rows,
                           uint32_t dim)
 {
   RAFT_EXPECTS(encoding.codes.extent(0) == n_rows &&
                  encoding.codes.extent(1) == get_encoded_row_length(dim, layout),
-               "BBQ transform: the codes of the output are not [%lld, %u]",
+               "OSQ transform: the codes of the output are not [%lld, %u]",
                static_cast<long long>(n_rows),
                get_encoded_row_length(dim, layout));
   RAFT_EXPECTS(
@@ -497,7 +497,7 @@ void check_encoding_shape(const EncodingT& encoding,
       encoding.quantized_component_sums.extent(0) == n_rows &&
       encoding.dequant_delta.extent(0) == n_rows &&
       encoding.dequant_sum_delta.extent(0) == n_rows && encoding.row_norm.extent(0) == n_rows,
-    "BBQ transform: the per-row vectors of the output do not have %lld rows",
+    "OSQ transform: the per-row vectors of the output do not have %lld rows",
     static_cast<long long>(n_rows));
 }
 
@@ -506,35 +506,35 @@ void check_encoding_shape(const EncodingT& encoding,
  * the manifest of @p out. Writes the codes together with the per-row corrections search needs.
  */
 inline void transform(raft::resources const& res,
-                      const cuvs::preprocessing::quantize::bbq::params& params,
+                      const cuvs::preprocessing::quantize::osq::params& params,
                       raft::device_matrix_view<const float, int64_t, raft::row_major> dataset,
-                      cuvs::device_bbq_dataset<float, int64_t>::view_type out)
+                      cuvs::device_osq_dataset<float, int64_t>::view_type out)
 {
   constexpr int64_t kMaxQuantizeRows =
     kQuantizeBlockSize * int64_t{std::numeric_limits<int32_t>::max()} / raft::WarpSize;
   const auto n_rows = dataset.extent(0);
   const auto dim    = dataset.extent(1);
-  RAFT_EXPECTS(n_rows > 0 && dim > 0, "BBQ transform needs a non-empty dataset");
+  RAFT_EXPECTS(n_rows > 0 && dim > 0, "OSQ transform needs a non-empty dataset");
   RAFT_EXPECTS(n_rows <= kMaxQuantizeRows,
-               "BBQ transform: at most %lld rows are supported, got %lld",
+               "OSQ transform: at most %lld rows are supported, got %lld",
                static_cast<long long>(kMaxQuantizeRows),
                static_cast<long long>(n_rows));
   const auto* rows      = dataset.data_handle();
   const bool is_aligned = dim % 4 == 0
                             ? raft::Pow2<sizeof(float4)>::isAligned(rows)
                             : (dim % 2 == 0 ? raft::Pow2<sizeof(float2)>::isAligned(rows) : true);
-  RAFT_EXPECTS(is_aligned, "BBQ transform: the dataset is not aligned");
+  RAFT_EXPECTS(is_aligned, "OSQ transform: the dataset is not aligned");
 
   const auto data     = out.data_view();
   const auto manifest = out.manifest_view();
   RAFT_EXPECTS(dim == static_cast<int64_t>(manifest.dim()),
-               "BBQ transform: the dataset has %lld dimensions, the quantizer of the output %u",
+               "OSQ transform: the dataset has %lld dimensions, the quantizer of the output %u",
                static_cast<long long>(dim),
                manifest.dim());
   RAFT_EXPECTS(manifest.metric == params.metric,
-               "BBQ transform: the output was made for a different metric than params ask for");
+               "OSQ transform: the output was made for a different metric than params ask for");
   RAFT_EXPECTS(manifest.layout == params.layout,
-               "BBQ transform: the output has layout %d, params ask for %d",
+               "OSQ transform: the output has layout %d, params ask for %d",
                static_cast<int>(manifest.layout),
                static_cast<int>(params.layout));
   check_encoding_shape(data, manifest.layout, n_rows, manifest.dim());
@@ -561,4 +561,4 @@ inline void transform(raft::resources const& res,
                                    raft::make_const_mdspan(data.quantized_component_sums),
                                    manifest.layout);
 }
-}  // namespace cuvs::preprocessing::quantize::bbq::detail
+}  // namespace cuvs::preprocessing::quantize::osq::detail

@@ -80,7 +80,7 @@ index 826837c..4bb08ac 100644
      *cuvs_index = cuvs::neighbors::cagra::update_dataset(
              raft_handle, std::move(*cuvs_index), view);
 diff --git a/faiss/gpu/impl/CuvsCagra.cu b/faiss/gpu/impl/CuvsCagra.cu
-index 171bc94..3206a72 100644
+index 171bc94..b81646b 100644
 --- a/faiss/gpu/impl/CuvsCagra.cu
 +++ b/faiss/gpu/impl/CuvsCagra.cu
 @@ -129,13 +129,13 @@ CuvsCagra<data_t>::CuvsCagra(
@@ -104,20 +104,25 @@ index 171bc94..3206a72 100644
          *cuvs_index = cuvs::neighbors::cagra::update_dataset(
                  raft_handle, std::move(*cuvs_index), view);
          dataset_.emplace(dataset->view());
-@@ -185,7 +185,11 @@ void CuvsCagra<data_t>::train(const Dataset& dataset) {
+@@ -184,48 +184,64 @@ void CuvsCagra<data_t>::train(const Dataset& dataset) {
+         FAISS_THROW_IF_NOT_MSG(
                  graph_build_algo_ == faiss::cagra_build_algo::NN_DESCENT,
                  "BBQ datasets require NN-descent graph construction");
-         namespace bbq = cuvs::preprocessing::quantize::bbq;
+-        namespace bbq = cuvs::preprocessing::quantize::bbq;
 -        auto quantizerView = [&](const BBQQuantizer& quantizer) {
-+        using BbqView =
-+                cuvs::neighbors::device_bbq_dataset_view<data_t, int64_t>;
++        namespace osq = cuvs::preprocessing::quantize::osq;
++        using OsqView =
++                cuvs::neighbors::device_osq_dataset_view<data_t, int64_t>;
 +        auto centroidNorms =
 +                raft::make_device_vector<float, int64_t>(raft_handle, 2);
 +        auto datasetView = [&](const BBQQuantizer& quantizer, int slot) {
              FAISS_THROW_IF_NOT_MSG(
                      quantizer.metric == metric_,
                      "BBQ corrections must match the CAGRA metric");
-@@ -195,7 +199,12 @@ void CuvsCagra<data_t>::train(const Dataset& dataset) {
+             auto layout =
+-                    static_cast<bbq::bbq_code_layout>(quantizer.codeLayout);
++                    static_cast<osq::osq_code_layout>(quantizer.codeLayout);
+             auto floats = [n](const float* data) {
                  return raft::make_device_vector_view<const float, int64_t>(
                          data, n);
              };
@@ -127,18 +132,21 @@ index 171bc94..3206a72 100644
 +                    &quantizer.centroidNormSquared,
 +                    1,
 +                    raft_handle.get_stream());
-+            typename BbqView::data_view_type encoding{
++            typename OsqView::data_view_type encoding{
                      raft::make_device_matrix_view<const uint8_t, int64_t>(
                              quantizer.codes,
                              n,
-@@ -205,27 +214,34 @@ void CuvsCagra<data_t>::train(const Dataset& dataset) {
+-                            bbq::get_encoded_row_length(dim_, layout)),
++                            osq::get_encoded_row_length(dim_, layout)),
+                     floats(quantizer.lowerIntervals),
+                     floats(quantizer.upperIntervals),
                      floats(quantizer.additionalCorrections),
                      raft::make_device_vector_view<const int32_t, int64_t>(
                              quantizer.quantizedComponentSums, n),
 +                    floats(quantizer.dequantDelta),
 +                    floats(quantizer.dequantSumDelta),
 +                    floats(quantizer.rowNorm)};
-+            bbq::quantizer_view<const data_t> manifest{
++            osq::quantizer_view<const data_t> manifest{
                      raft::make_device_vector_view<const data_t, int64_t>(
                              static_cast<const data_t*>(quantizer.centroid),
                              dim_),
@@ -151,12 +159,12 @@ index 171bc94..3206a72 100644
 -                    metricFaissToCuvs(quantizer.metric, false),
 -                    quantizer.centroidNormSquared);
 +                    metricFaissToCuvs(quantizer.metric, false)};
-+            return BbqView{encoding, manifest};
++            return OsqView{encoding, manifest};
          };
 -        cuvs::neighbors::device_bbq_dataset_view<data_t, int64_t> view;
 -        view.add_quantizer(quantizerView(*dataset.getBBQQuantizer(false)));
 +        auto view = datasetView(*dataset.getBBQQuantizer(false), 0);
-+        std::optional<BbqView> queryView;
++        std::optional<OsqView> queryView;
          if (const auto* secondary = dataset.getBBQQuantizer(true)) {
 -            view.add_quantizer(quantizerView(*secondary));
 +            queryView.emplace(datasetView(*secondary, 1));

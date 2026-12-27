@@ -78,13 +78,13 @@ constexpr bool is_valid_serialized_dataset_kind(std::uint32_t raw)
 }
 
 /**
- * Quantized datasets (PQ, BBQ) are owned outside the index and carry codebooks the index file has
+ * Quantized datasets (PQ, OSQ) are owned outside the index and carry codebooks the index file has
  * no representation for, so such indexes serialize the graph alone.
  */
 template <typename DatasetViewT>
 inline constexpr bool is_graph_only_dataset_view_v =
   cuvs::neighbors::is_vpq_dataset_view_v<DatasetViewT> ||
-  cuvs::neighbors::is_bbq_dataset_view_v<DatasetViewT>;
+  cuvs::neighbors::is_osq_dataset_view_v<DatasetViewT>;
 
 inline constexpr char const* kGraphOnlyDatasetMessage =
   "CAGRA indexes with a quantized dataset store only the graph; serialize the quantized dataset "

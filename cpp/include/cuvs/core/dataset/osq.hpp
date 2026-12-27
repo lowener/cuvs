@@ -7,7 +7,7 @@
 
 #include <cuvs/core/dataset/type.hpp>
 #include <cuvs/core/export.hpp>
-#include <cuvs/preprocessing/quantize/bbq.hpp>
+#include <cuvs/preprocessing/quantize/osq.hpp>
 
 #include <raft/core/device_mdarray.hpp>
 #include <raft/core/device_mdspan.hpp>
@@ -19,7 +19,7 @@
 namespace CUVS_EXPORT cuvs {
 
 /**
- * The data of a BBQ dataset: the rows encoded in the layout of its quantizer.
+ * The data of an OSQ dataset: the rows encoded in the layout of its quantizer.
  *
  * It holds arrays for an owning dataset and spans for a view of it.
  *
@@ -28,7 +28,7 @@ namespace CUVS_EXPORT cuvs {
  * @tparam SumsT the type of the per-row code sums [n_rows]
  */
 template <typename CodesT, typename VectorT, typename SumsT>
-struct bbq_encoding {
+struct osq_encoding {
   /** Encoded rows, `get_encoded_row_length(dim, layout)` bytes per row. */
   CodesT codes;
   /** Per-row lower bound of the quantization interval, relative to the centroid. */
@@ -49,7 +49,7 @@ struct bbq_encoding {
   /** The spans over the arrays. */
   [[nodiscard]] auto view() noexcept
   {
-    return bbq_encoding<typename CodesT::view_type,
+    return osq_encoding<typename CodesT::view_type,
                         typename VectorT::view_type,
                         typename SumsT::view_type>{codes.view(),
                                                    lower_intervals.view(),
@@ -64,7 +64,7 @@ struct bbq_encoding {
   /** The read-only spans over the arrays. */
   [[nodiscard]] auto view() const noexcept
   {
-    return bbq_encoding<typename CodesT::const_view_type,
+    return osq_encoding<typename CodesT::const_view_type,
                         typename VectorT::const_view_type,
                         typename SumsT::const_view_type>{codes.view(),
                                                          lower_intervals.view(),
@@ -78,12 +78,12 @@ struct bbq_encoding {
 };
 
 /**
- * BBQ dataset specification: device-side, as the kernels read the codes in the device memory, with
- * `float` per-row terms, as the kernels use. The manifest is the BBQ quantizer that produced the
+ * OSQ dataset specification: device-side, as the kernels read the codes in the device memory, with
+ * `float` per-row terms, as the kernels use. The manifest is the OSQ quantizer that produced the
  * codes (the centroid is stored in the value type of the dataset), so the logical dimension never
  * has to be guessed from the padded byte width of the encoded rows: the quantizer knows it.
  */
-struct bbq_spec {
+struct osq_spec {
   using code_type   = uint8_t;
   using math_type   = float;
   using sum_type    = int32_t;
@@ -91,11 +91,11 @@ struct bbq_spec {
   using vector_type = raft::device_vector<math_type, int64_t>;
   using sums_type   = raft::device_vector<sum_type, int64_t>;
 
-  using data_type            = bbq_encoding<codes_type, vector_type, sums_type>;
-  using data_view_type       = bbq_encoding<typename codes_type::view_type,
+  using data_type            = osq_encoding<codes_type, vector_type, sums_type>;
+  using data_view_type       = osq_encoding<typename codes_type::view_type,
                                             typename vector_type::view_type,
                                             typename sums_type::view_type>;
-  using const_data_view_type = bbq_encoding<typename codes_type::const_view_type,
+  using const_data_view_type = osq_encoding<typename codes_type::const_view_type,
                                             typename vector_type::const_view_type,
                                             typename sums_type::const_view_type>;
   template <typename T, typename IdxT>
@@ -103,15 +103,15 @@ struct bbq_spec {
     static constexpr bool is_device_accessible = true;
     using value_type                           = std::remove_const_t<T>;
     using index_type                           = std::remove_const_t<IdxT>;
-    using code_type                            = bbq_spec::code_type;
-    using math_type                            = bbq_spec::math_type;
-    using data_type                            = bbq_spec::data_type;
-    using data_view_type                       = bbq_spec::data_view_type;
-    using const_data_view_type                 = bbq_spec::const_data_view_type;
+    using code_type                            = osq_spec::code_type;
+    using math_type                            = osq_spec::math_type;
+    using data_type                            = osq_spec::data_type;
+    using data_view_type                       = osq_spec::data_view_type;
+    using const_data_view_type                 = osq_spec::const_data_view_type;
 
-    using manifest_type            = preprocessing::quantize::bbq::quantizer<value_type>;
-    using manifest_view_type       = preprocessing::quantize::bbq::quantizer_view<value_type>;
-    using const_manifest_view_type = preprocessing::quantize::bbq::quantizer_view<const value_type>;
+    using manifest_type            = preprocessing::quantize::osq::quantizer<value_type>;
+    using manifest_view_type       = preprocessing::quantize::osq::quantizer_view<value_type>;
+    using const_manifest_view_type = preprocessing::quantize::osq::quantizer_view<const value_type>;
 
     [[nodiscard]] static auto get_data_view(data_type& d) noexcept -> data_view_type
     {
@@ -165,9 +165,9 @@ struct bbq_spec {
 };
 
 template <typename T, typename IdxT>
-using bbq_dataset = dataset<T, IdxT, bbq_spec>;
-/** BBQ is a device-side dataset: the kernels read the codes in the device memory. */
+using osq_dataset = dataset<T, IdxT, osq_spec>;
+/** OSQ is a device-side dataset: the kernels read the codes in the device memory. */
 template <typename T, typename IdxT>
-using device_bbq_dataset = bbq_dataset<T, IdxT>;
+using device_osq_dataset = osq_dataset<T, IdxT>;
 
 }  // namespace CUVS_EXPORT cuvs

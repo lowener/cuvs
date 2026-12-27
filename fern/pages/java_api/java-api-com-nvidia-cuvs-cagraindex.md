@@ -661,18 +661,18 @@ a builder for the optional inputs
 
 _Source: `java/cuvs-java/src/main/java/com/nvidia/cuvs/CagraIndex.java:517`_
 
-### fromBbq
+### fromOsq
 
 ```java
-default FromBbqBuilder fromBbq(BbqQuantizer quantizer)
+default FromOsqBuilder fromOsq(OsqQuantizer quantizer)
 ```
 
-Builds the CAGRA graph from one BBQ encoding of the vectors, used on both sides of every
+Builds the CAGRA graph from one OSQ encoding of the vectors, used on both sides of every
 distance. Only nn-descent graph construction is supported.
 
 The index stores views over the quantizer's matrices rather than copying them, so they
 must stay open for as long as the index is in use. Unless a dense dataset is attached with
-`FromBbqBuilder#withDenseDataset(CuVSMatrix)`, the index can't be searched until
+`FromOsqBuilder#withDenseDataset(CuVSMatrix)`, the index can't be searched until
 `CagraIndex#updateDataset(PaddedDatasetView)` or
 `CagraIndex#updateDataset(PaddedDataset)` attaches one.
 
@@ -688,19 +688,19 @@ a builder for the optional inputs
 
 _Source: `java/cuvs-java/src/main/java/com/nvidia/cuvs/CagraIndex.java:534`_
 
-### fromBbq
+### fromOsq
 
 ```java
-default FromBbqBuilder fromBbq(BbqQuantizer quantizer, BbqQuantizer other)
+default FromOsqBuilder fromOsq(OsqQuantizer quantizer, OsqQuantizer other)
 ```
 
-Builds the CAGRA graph from two BBQ encodings of the same vectors at different precisions.
+Builds the CAGRA graph from two OSQ encodings of the same vectors at different precisions.
 They can be given in either order: cuVS uses the lower-precision one for the stored side of
 every distance and the other one for the query side. The supported pairs of layouts are
 `PACKED_1B` with `PACKED_4B`, `TRANSPOSED_2B` or `TRANSPOSED_4B`, and
 `TRANSPOSED_2B` with `TRANSPOSED_4B`.
 
-Otherwise this behaves like `#fromBbq(BbqQuantizer)`, and both quantizers must stay
+Otherwise this behaves like `#fromOsq(OsqQuantizer)`, and both quantizers must stay
 open for as long as the index is in use.
 
 **Parameters**
@@ -878,7 +878,7 @@ The returned index then owns the dataset, and the caller must leave it open unti
 is closed. If the build fails or uses another configured input source, ownership remains
 with the caller.
 
-**Deprecated:** Use `#fromDataset(CuVSMatrix)`. To create an index from a graph or from BBQ quantizers, pass the dataset to `#fromGraph(CagraIndexParams.CuvsDistanceType, CuVSMatrix, CuVSMatrix)` or `FromBbqBuilder#withDenseDataset(CuVSMatrix)`.
+**Deprecated:** Use `#fromDataset(CuVSMatrix)`. To create an index from a graph or from OSQ quantizers, pass the dataset to `#fromGraph(CagraIndexParams.CuvsDistanceType, CuVSMatrix, CuVSMatrix)` or `FromOsqBuilder#withDenseDataset(CuVSMatrix)`.
 
 **Parameters**
 
@@ -892,23 +892,23 @@ an instance of this Builder
 
 _Source: `java/cuvs-java/src/main/java/com/nvidia/cuvs/CagraIndex.java:652`_
 
-### withBbqDataset
+### withOsqDataset
 
 ```java
-@Deprecated(since = "26.12", forRemoval = true) Builder withBbqDataset(BbqQuantizer... quantizers)
+@Deprecated(since = "26.12", forRemoval = true) Builder withOsqDataset(OsqQuantizer... quantizers)
 ```
 
-Builds the graph from one or two encoded BBQ representations. An optional dense dataset
+Builds the graph from one or two encoded OSQ representations. An optional dense dataset
 supplied with `#withDataset(CuVSMatrix)` is attached before search; otherwise call
 `CagraIndex#updateDataset(PaddedDatasetView)` or
 `CagraIndex#updateDataset(PaddedDataset)` before searching.
 
 The index stores views over the quantizer tensors rather than copying them, so they must
 stay open for as long as the index is in use. A dense dataset passed to
-`#withDataset(CuVSMatrix)` is owned by the index, as it is for a non-BBQ build, and is
+`#withDataset(CuVSMatrix)` is owned by the index, as it is for a non-OSQ build, and is
 closed with it.
 
-**Deprecated:** Use `#fromBbq(BbqQuantizer)` or `#fromBbq(BbqQuantizer, BbqQuantizer)`.
+**Deprecated:** Use `#fromOsq(OsqQuantizer)` or `#fromOsq(OsqQuantizer, OsqQuantizer)`.
 
 _Source: `java/cuvs-java/src/main/java/com/nvidia/cuvs/CagraIndex.java:669`_
 
@@ -921,7 +921,7 @@ _Source: `java/cuvs-java/src/main/java/com/nvidia/cuvs/CagraIndex.java:669`_
 Registers an instance of configured `CagraIndexParams` with this
 Builder.
 
-**Deprecated:** Use `FromDatasetBuilder#withIndexParams(CagraIndexParams)` or `FromBbqBuilder#withIndexParams(CagraIndexParams)`. An index created from a graph takes its metric as an argument of `#fromGraph(CagraIndexParams.CuvsDistanceType, CuVSMatrix, CuVSMatrix)`.
+**Deprecated:** Use `FromDatasetBuilder#withIndexParams(CagraIndexParams)` or `FromOsqBuilder#withIndexParams(CagraIndexParams)`. An index created from a graph takes its metric as an argument of `#fromGraph(CagraIndexParams.CuvsDistanceType, CuVSMatrix, CuVSMatrix)`.
 
 **Parameters**
 
@@ -943,7 +943,7 @@ _Source: `java/cuvs-java/src/main/java/com/nvidia/cuvs/CagraIndex.java:683`_
 
 Builds and returns an instance of CagraIndex. With a dataset alone, `#withIndexParams`
 is optional, and without it the index is built with the defaults of
-`CagraIndexParams.Builder`. With BBQ quantizers it is optional too, and without it the
+`CagraIndexParams.Builder`. With OSQ quantizers it is optional too, and without it the
 index is built with those defaults and the quantizers' metric. With a graph it is required,
 because the index takes its metric from it. With a stream to load it is not allowed,
 because the loaded index has its own.
@@ -1010,7 +1010,7 @@ _Source: `java/cuvs-java/src/main/java/com/nvidia/cuvs/CagraIndex.java:735`_
 ### withDenseDataset
 
 ```java
-FromBbqBuilder withDenseDataset(CuVSMatrix dataset)
+FromOsqBuilder withDenseDataset(CuVSMatrix dataset)
 ```
 
 Attaches full-precision vectors once the graph is built, so that the index can be searched
@@ -1038,7 +1038,7 @@ _Source: `java/cuvs-java/src/main/java/com/nvidia/cuvs/CagraIndex.java:753`_
 ### withIndexParams
 
 ```java
-FromBbqBuilder withIndexParams(CagraIndexParams indexParams)
+FromOsqBuilder withIndexParams(CagraIndexParams indexParams)
 ```
 
 Sets the build parameters. Their graph build algorithm must be

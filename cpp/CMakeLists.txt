@@ -1588,7 +1588,7 @@ if(NOT BUILD_CPU_ONLY)
     src/preprocessing/quantize/scalar.cu
     src/preprocessing/quantize/binary.cu
     src/preprocessing/quantize/pq.cu
-    src/preprocessing/quantize/bbq.cu
+    src/preprocessing/quantize/osq.cu
     src/preprocessing/quantize/rabitq.cu
     src/preprocessing/quantize/detail/rabitq/rotator.cu
     src/preprocessing/quantize/detail/rabitq/rescale_search.cu

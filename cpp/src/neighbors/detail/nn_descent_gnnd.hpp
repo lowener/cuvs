@@ -286,8 +286,8 @@ class CUVS_EXPORT GNND {
   /** A symmetric build passes no @p query, reading @p document on both sides of a distance. */
   template <typename DistEpilogue_t = raft::identity_op>
   void build(
-    cuvs::neighbors::device_bbq_dataset_view<std::remove_const_t<Data_t>, int64_t> document,
-    std::optional<cuvs::neighbors::device_bbq_dataset_view<std::remove_const_t<Data_t>, int64_t>>
+    cuvs::neighbors::device_osq_dataset_view<std::remove_const_t<Data_t>, int64_t> document,
+    std::optional<cuvs::neighbors::device_osq_dataset_view<std::remove_const_t<Data_t>, int64_t>>
       query,
     Index_t* output_graph,
     bool return_distances,
@@ -311,8 +311,8 @@ class CUVS_EXPORT GNND {
   template <typename DistEpilogue_t>
   void local_join(
     cudaStream_t stream,
-    cuvs::neighbors::device_bbq_dataset_view<std::remove_const_t<Data_t>, int64_t> document,
-    std::optional<cuvs::neighbors::device_bbq_dataset_view<std::remove_const_t<Data_t>, int64_t>>
+    cuvs::neighbors::device_osq_dataset_view<std::remove_const_t<Data_t>, int64_t> document,
+    std::optional<cuvs::neighbors::device_osq_dataset_view<std::remove_const_t<Data_t>, int64_t>>
       query,
     DistEpilogue_t dist_epilogue = DistEpilogue_t{});
 

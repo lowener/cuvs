@@ -76,14 +76,14 @@ public class CagraIndexImpl implements CagraIndex {
   private CagraIndexImpl(
       CagraIndexParams indexParameters,
       CuVSMatrix dataset,
-      BbqQuantizer[] bbqQuantizers,
+      OsqQuantizer[] osqQuantizers,
       CuVSResources resources) {
     this.resources = resources;
     if (dataset != null && !(dataset instanceof CuVSMatrixInternal)) {
       throw new IllegalArgumentException("dataset must be a native CuVS matrix");
     }
     this.cagraIndexReference =
-        buildBbq(indexParameters, (CuVSMatrixInternal) dataset, bbqQuantizers);
+        buildOsq(indexParameters, (CuVSMatrixInternal) dataset, osqQuantizers);
   }
 
   /**
@@ -235,12 +235,12 @@ public class CagraIndexImpl implements CagraIndex {
     }
   }
 
-  private IndexReference buildBbq(
-      CagraIndexParams indexParameters, CuVSMatrixInternal dataset, BbqQuantizer[] bbqQuantizers) {
-    if (bbqQuantizers == null || bbqQuantizers.length < 1 || bbqQuantizers.length > 2) {
-      throw new IllegalArgumentException("BBQ build requires one or two quantizers");
+  private IndexReference buildOsq(
+      CagraIndexParams indexParameters, CuVSMatrixInternal dataset, OsqQuantizer[] osqQuantizers) {
+    if (osqQuantizers == null || osqQuantizers.length < 1 || osqQuantizers.length > 2) {
+      throw new IllegalArgumentException("OSQ build requires one or two quantizers");
     }
-    for (BbqQuantizer quantizer : bbqQuantizers) {
+    for (OsqQuantizer quantizer : osqQuantizers) {
       Objects.requireNonNull(quantizer);
     }
 
@@ -248,20 +248,20 @@ public class CagraIndexImpl implements CagraIndex {
         var localArena = Arena.ofConfined();
         var resourcesAccessor = resources.access()) {
       var cuvsRes = resourcesAccessor.handle();
-      var quantizerHandles = new ArrayList<MemorySegment>(bbqQuantizers.length);
-      MemorySegment bbqDataset = MemorySegment.NULL;
+      var quantizerHandles = new ArrayList<MemorySegment>(osqQuantizers.length);
+      MemorySegment osqDataset = MemorySegment.NULL;
       MemorySegment paddedDataset = MemorySegment.NULL;
       int numWriterThreads = indexParameters != null ? indexParameters.getNumWriterThreads() : 0;
       boolean success = false;
       var index = createCagraIndex();
 
-      // nn-descent, which a BBQ build always uses, does a substantial amount of its work on
+      // nn-descent, which an OSQ build always uses, does a substantial amount of its work on
       // the host under OpenMP.
       try (var ompThreads = OmpThreadScope.of(numWriterThreads)) {
-        for (BbqQuantizer quantizer : bbqQuantizers) {
-          var quantizerPtr = localArena.allocate(cuvsBbqQuantizer_t);
+        for (OsqQuantizer quantizer : osqQuantizers) {
+          var quantizerPtr = localArena.allocate(cuvsOsqQuantizer_t);
           checkCuVSError(
-              cuvsBbqQuantizerCreateView(
+              cuvsOsqQuantizerCreateView(
                   tensor(quantizer.getCodes(), "codes", localArena),
                   vectorTensor(quantizer.getLowerIntervals(), "lowerIntervals", localArena),
                   vectorTensor(quantizer.getUpperIntervals(), "upperIntervals", localArena),
@@ -277,22 +277,22 @@ public class CagraIndexImpl implements CagraIndex {
                   quantizer.getMetric().value,
                   quantizer.getCentroidNormSq(),
                   quantizerPtr),
-              "cuvsBbqQuantizerCreateView");
-          quantizerHandles.add(quantizerPtr.get(cuvsBbqQuantizer_t, 0));
+              "cuvsOsqQuantizerCreateView");
+          quantizerHandles.add(quantizerPtr.get(cuvsOsqQuantizer_t, 0));
         }
 
         var quantizerArray = localArena.allocate(ValueLayout.ADDRESS, quantizerHandles.size());
         for (int i = 0; i < quantizerHandles.size(); ++i) {
           quantizerArray.setAtIndex(ValueLayout.ADDRESS, i, quantizerHandles.get(i));
         }
-        var bbqDatasetPtr = localArena.allocate(cuvsDataset_t);
+        var osqDatasetPtr = localArena.allocate(cuvsDataset_t);
         checkCuVSError(
-            cuvsDatasetMakeBbqView(cuvsRes, quantizerArray, quantizerHandles.size(), bbqDatasetPtr),
-            "cuvsDatasetMakeBbqView");
-        bbqDataset = bbqDatasetPtr.get(cuvsDataset_t, 0);
+            cuvsDatasetMakeOsqView(cuvsRes, quantizerArray, quantizerHandles.size(), osqDatasetPtr),
+            "cuvsDatasetMakeOsqView");
+        osqDataset = osqDatasetPtr.get(cuvsDataset_t, 0);
 
         checkCuVSError(
-            cuvsCagraBuild(cuvsRes, indexParams.handle(), bbqDataset, index), "cuvsCagraBuild");
+            cuvsCagraBuild(cuvsRes, indexParams.handle(), osqDataset, index), "cuvsCagraBuild");
 
         IndexReference result;
         if (dataset == null) {
@@ -324,34 +324,34 @@ public class CagraIndexImpl implements CagraIndex {
             quietly(() -> checkCuVSError(cuvsDatasetDestroy(padded), "cuvsDatasetDestroy"));
           }
         }
-        MemorySegment bbqView = bbqDataset;
-        if (bbqView.address() != 0) {
-          quietly(() -> checkCuVSError(cuvsDatasetDestroy(bbqView), "cuvsDatasetDestroy"));
+        MemorySegment osqView = osqDataset;
+        if (osqView.address() != 0) {
+          quietly(() -> checkCuVSError(cuvsDatasetDestroy(osqView), "cuvsDatasetDestroy"));
         }
         for (MemorySegment quantizer : quantizerHandles) {
           quietly(
-              () -> checkCuVSError(cuvsBbqQuantizerDestroy(quantizer), "cuvsBbqQuantizerDestroy"));
+              () -> checkCuVSError(cuvsOsqQuantizerDestroy(quantizer), "cuvsOsqQuantizerDestroy"));
         }
       }
     }
   }
 
   /**
-   * Validates a caller-supplied BBQ component and returns it in its internal form.
+   * Validates a caller-supplied OSQ component and returns it in its internal form.
    *
    * <p>The native side reads every one of these through {@code from_dlpack}, which accepts only
    * compact row-major memory, so a padded matrix has to be rejected here. Left to the C layer it
    * surfaces as an error naming the quantizer entry point, with no indication of which of the nine
    * tensors was at fault.
    */
-  private static CuVSMatrixInternal bbqComponent(CuVSMatrix matrix, String name) {
+  private static CuVSMatrixInternal osqComponent(CuVSMatrix matrix, String name) {
     if (!(matrix instanceof CuVSDeviceMatrix) || !(matrix instanceof CuVSMatrixInternal internal)) {
-      throw new IllegalArgumentException("BBQ tensor '" + name + "' must be a device CuVS matrix");
+      throw new IllegalArgumentException("OSQ tensor '" + name + "' must be a device CuVS matrix");
     }
     long rowStride = internal.rowStride();
     if (rowStride > 0 && rowStride != matrix.columns()) {
       throw new IllegalArgumentException(
-          "BBQ tensor '"
+          "OSQ tensor '"
               + name
               + "' must be contiguous, but its row stride ("
               + rowStride
@@ -368,10 +368,10 @@ public class CagraIndexImpl implements CagraIndex {
    * <p>Built without strides rather than through {@code toTensor}, which emits
    * {@code {rowStride, columnStride}} whenever a row stride is set and so would pass a column
    * stride of -1 for a matrix that only declared a row stride. Omitting strides is correct here
-   * because {@link #bbqComponent} has already rejected anything non-contiguous.
+   * because {@link #osqComponent} has already rejected anything non-contiguous.
    */
   private static MemorySegment tensor(CuVSMatrix matrix, String name, Arena arena) {
-    var internal = bbqComponent(matrix, name);
+    var internal = osqComponent(matrix, name);
     return prepareTensor(
         arena,
         internal.memorySegment(),
@@ -384,11 +384,11 @@ public class CagraIndexImpl implements CagraIndex {
   /**
    * One of the rank-1 correction vectors, flattened from the caller's matrix.
    *
-   * <p>Flattening to {@code size * columns} is only valid because {@link #bbqComponent} has
+   * <p>Flattening to {@code size * columns} is only valid because {@link #osqComponent} has
    * rejected anything non-contiguous, so there is no row padding to skip.
    */
   private static MemorySegment vectorTensor(CuVSMatrix matrix, String name, Arena arena) {
-    var internal = bbqComponent(matrix, name);
+    var internal = osqComponent(matrix, name);
     return prepareTensor(
         arena,
         internal.memorySegment(),
@@ -1440,7 +1440,7 @@ public class CagraIndexImpl implements CagraIndex {
     private CagraIndex.DeserializeDataset outDataset;
     private CagraIndexParams cagraIndexParams;
     private CuVSMatrix graph;
-    private BbqQuantizer[] bbqQuantizers;
+    private OsqQuantizer[] osqQuantizers;
 
     public Builder(CuVSResources cuvsResources) {
       this.cuvsResources = cuvsResources;
@@ -1463,18 +1463,18 @@ public class CagraIndexImpl implements CagraIndex {
     }
 
     @Override
-    public CagraIndex.FromBbqBuilder fromBbq(BbqQuantizer quantizer) {
+    public CagraIndex.FromOsqBuilder fromOsq(OsqQuantizer quantizer) {
       var quantizers = List.of(Objects.requireNonNull(quantizer, "quantizer"));
-      return start("fromBbq", new FromBbqBuilderImpl(cuvsResources, quantizers));
+      return start("fromOsq", new FromOsqBuilderImpl(cuvsResources, quantizers));
     }
 
     @Override
-    public CagraIndex.FromBbqBuilder fromBbq(BbqQuantizer quantizer, BbqQuantizer other) {
+    public CagraIndex.FromOsqBuilder fromOsq(OsqQuantizer quantizer, OsqQuantizer other) {
       var quantizers =
           List.of(
               Objects.requireNonNull(quantizer, "quantizer"),
               Objects.requireNonNull(other, "other"));
-      return start("fromBbq", new FromBbqBuilderImpl(cuvsResources, quantizers));
+      return start("fromOsq", new FromOsqBuilderImpl(cuvsResources, quantizers));
     }
 
     @Override
@@ -1587,9 +1587,9 @@ public class CagraIndexImpl implements CagraIndex {
     }
 
     @Override
-    public Builder withBbqDataset(BbqQuantizer... quantizers) {
-      deprecatedCall("withBbqDataset");
-      this.bbqQuantizers = quantizers == null ? null : quantizers.clone();
+    public Builder withOsqDataset(OsqQuantizer... quantizers) {
+      deprecatedCall("withOsqDataset");
+      this.osqQuantizers = quantizers == null ? null : quantizers.clone();
       return this;
     }
 
@@ -1603,7 +1603,7 @@ public class CagraIndexImpl implements CagraIndex {
     /**
      * Builds what the deprecated setters describe, through the builders the {@code from*} methods
      * return. The mode is picked as it always has been: a stream wins over a graph, which wins over
-     * BBQ quantizers, which win over a plain dataset. The inputs the picked mode ignores used to be
+     * OSQ quantizers, which win over a plain dataset. The inputs the picked mode ignores used to be
      * dropped silently, and are rejected now. Missing parameters default to those of {@link
      * CagraIndexParams.Builder}, as for the new builders: the native defaults this used to fall back
      * on ask for IVF-PQ without any IVF-PQ parameters, which could not build.
@@ -1628,7 +1628,7 @@ public class CagraIndexImpl implements CagraIndex {
         try (stream) {
           rejectIfSet(graph, "from(CuVSMatrix)", LOADING, "fromSerialized(inputStream)");
           rejectIfSet(dataset, "withDataset", LOADING, "fromSerialized(inputStream)");
-          rejectIfSet(bbqQuantizers, "withBbqDataset", LOADING, "fromSerialized(inputStream)");
+          rejectIfSet(osqQuantizers, "withOsqDataset", LOADING, "fromSerialized(inputStream)");
           rejectIfSet(cagraIndexParams, "withIndexParams", LOADING, "fromSerialized(inputStream)");
           var builder = new FromSerializedBuilderImpl(cuvsResources, stream);
           if (outDataset != null) {
@@ -1646,7 +1646,7 @@ public class CagraIndexImpl implements CagraIndex {
         // withIndexParams stays allowed: the metric comes from it, and the rest of the parameters
         // can't be told apart from their defaults.
         rejectIfSet(
-            bbqQuantizers, "withBbqDataset", FROM_GRAPH, "fromGraph(metric, graph, dataset)");
+            osqQuantizers, "withOsqDataset", FROM_GRAPH, "fromGraph(metric, graph, dataset)");
         if (cagraIndexParams == null || dataset == null) {
           throw new IllegalArgumentException(
               "In order to reconstruct a CAGRA index from a graph, "
@@ -1655,11 +1655,11 @@ public class CagraIndexImpl implements CagraIndex {
         return new FromGraphBuilderImpl(
                 cuvsResources, cagraIndexParams.getCuvsDistanceType(), graph, dataset)
             .build();
-      } else if (bbqQuantizers != null) {
-        if (bbqQuantizers.length < 1 || bbqQuantizers.length > 2) {
-          throw new IllegalArgumentException("BBQ build requires one or two quantizers");
+      } else if (osqQuantizers != null) {
+        if (osqQuantizers.length < 1 || osqQuantizers.length > 2) {
+          throw new IllegalArgumentException("OSQ build requires one or two quantizers");
         }
-        var builder = new FromBbqBuilderImpl(cuvsResources, List.of(bbqQuantizers));
+        var builder = new FromOsqBuilderImpl(cuvsResources, List.of(osqQuantizers));
         if (dataset != null) {
           builder.withDenseDataset(dataset);
         }
@@ -1776,14 +1776,14 @@ public class CagraIndexImpl implements CagraIndex {
     }
   }
 
-  private static final class FromBbqBuilderImpl implements CagraIndex.FromBbqBuilder {
+  private static final class FromOsqBuilderImpl implements CagraIndex.FromOsqBuilder {
     private final CuVSResources resources;
-    private final List<BbqQuantizer> quantizers;
+    private final List<OsqQuantizer> quantizers;
     private CuVSMatrix denseDataset;
     private CagraIndexParams indexParams;
     private boolean built;
 
-    FromBbqBuilderImpl(CuVSResources resources, List<BbqQuantizer> quantizers) {
+    FromOsqBuilderImpl(CuVSResources resources, List<OsqQuantizer> quantizers) {
       // cuVS looks the quantizers of a pair up by layout, so a second one with the same layout
       // could never be used.
       if (quantizers.size() == 2
@@ -1791,14 +1791,14 @@ public class CagraIndexImpl implements CagraIndex {
         throw new IllegalArgumentException(
             "Both quantizers use the "
                 + quantizers.get(0).getLayout()
-                + " layout, but a pair of BBQ encodings needs two different layouts");
+                + " layout, but a pair of OSQ encodings needs two different layouts");
       }
       this.resources = resources;
       this.quantizers = quantizers;
     }
 
     @Override
-    public CagraIndex.FromBbqBuilder withDenseDataset(CuVSMatrix dataset) {
+    public CagraIndex.FromOsqBuilder withDenseDataset(CuVSMatrix dataset) {
       Objects.requireNonNull(dataset, "dataset");
       checkNotSet(this.denseDataset, "withDenseDataset");
       this.denseDataset = dataset;
@@ -1806,14 +1806,14 @@ public class CagraIndexImpl implements CagraIndex {
     }
 
     @Override
-    public CagraIndex.FromBbqBuilder withIndexParams(CagraIndexParams indexParams) {
+    public CagraIndex.FromOsqBuilder withIndexParams(CagraIndexParams indexParams) {
       Objects.requireNonNull(indexParams, "indexParams");
       checkNotSet(this.indexParams, "withIndexParams");
-      // AUTO_SELECT resolves to nn-descent for a BBQ dataset.
+      // AUTO_SELECT resolves to nn-descent for an OSQ dataset.
       var algo = indexParams.getCagraGraphBuildAlgo();
       if (algo != CagraGraphBuildAlgo.NN_DESCENT && algo != CagraGraphBuildAlgo.AUTO_SELECT) {
         throw new IllegalArgumentException(
-            "A BBQ build supports only NN_DESCENT graph construction, but the parameters ask for "
+            "An OSQ build supports only NN_DESCENT graph construction, but the parameters ask for "
                 + algo);
       }
       var metric = quantizers.get(0).getMetric();
@@ -1837,7 +1837,7 @@ public class CagraIndexImpl implements CagraIndex {
               ? indexParams
               : new CagraIndexParams.Builder().withMetric(quantizers.get(0).getMetric()).build();
       return new CagraIndexImpl(
-          params, denseDataset, quantizers.toArray(BbqQuantizer[]::new), resources);
+          params, denseDataset, quantizers.toArray(OsqQuantizer[]::new), resources);
     }
   }
 

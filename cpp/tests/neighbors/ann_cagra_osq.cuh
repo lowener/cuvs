@@ -4,10 +4,10 @@
  */
 #pragma once
 
-#include "../../src/preprocessing/quantize/detail/bbq_cpu_quantize.hpp"
+#include "../../src/preprocessing/quantize/detail/osq_cpu_quantize.hpp"
 #include "ann_cagra.cuh"
 
-#include <cuvs/core/dataset/bbq.hpp>
+#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/neighbors/cagra.hpp>
 
 #include <raft/core/host_mdarray.hpp>
@@ -27,7 +27,7 @@
 
 namespace cuvs::neighbors::cagra {
 
-struct AnnCagraBbqInputs {
+struct AnnCagraOsqInputs {
   int n_queries;
   int n_rows;
   int dim;
@@ -35,17 +35,17 @@ struct AnnCagraBbqInputs {
   int graph_degree;
   cuvs::distance::DistanceType metric;
   /** Query-side layout; the code width follows from it. */
-  cuvs::preprocessing::quantize::bbq::bbq_code_layout layout;
+  cuvs::preprocessing::quantize::osq::osq_code_layout layout;
   /**
    * Document-side layout of a second, coarser encoding. When set, the rows are encoded into a
    * document and a query dataset, and the asymmetric NN-descent path is used.
    */
-  std::optional<cuvs::preprocessing::quantize::bbq::bbq_code_layout> second_layout;
-  /** Fraction of the full-precision build's recall that the BBQ build must retain. */
+  std::optional<cuvs::preprocessing::quantize::osq::osq_code_layout> second_layout;
+  /** Fraction of the full-precision build's recall that the OSQ build must retain. */
   double min_recall_ratio;
 };
 
-inline ::std::ostream& operator<<(::std::ostream& os, const AnnCagraBbqInputs& p)
+inline ::std::ostream& operator<<(::std::ostream& os, const AnnCagraOsqInputs& p)
 {
   os << "{n_queries=" << p.n_queries << ", n_rows=" << p.n_rows << ", dim=" << p.dim
      << ", k=" << p.k << ", graph_degree=" << p.graph_degree << ", metric="
@@ -55,48 +55,48 @@ inline ::std::ostream& operator<<(::std::ostream& os, const AnnCagraBbqInputs& p
   return os;
 }
 
-class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
+class AnnCagraOsqTest : public ::testing::TestWithParam<AnnCagraOsqInputs> {
  public:
-  AnnCagraBbqTest()
+  AnnCagraOsqTest()
     : stream_(raft::resource::get_cuda_stream(handle_)),
-      ps(::testing::TestWithParam<AnnCagraBbqInputs>::GetParam()),
+      ps(::testing::TestWithParam<AnnCagraOsqInputs>::GetParam()),
       database(0, stream_),
       search_queries(0, stream_)
   {
   }
 
  protected:
-  using bbq_dataset_t = cuvs::neighbors::device_bbq_dataset<float, int64_t>;
+  using osq_dataset_t = cuvs::neighbors::device_osq_dataset<float, int64_t>;
 
   /** The document side: the coarser second layout when set, `layout` otherwise. */
   [[nodiscard]] auto document_layout() const { return ps.second_layout.value_or(ps.layout); }
 
   /** Quantize the float database on the host in @p layout and upload the codes. */
-  auto quantize_database(cuvs::preprocessing::quantize::bbq::bbq_code_layout layout)
-    -> bbq_dataset_t
+  auto quantize_database(cuvs::preprocessing::quantize::osq::osq_code_layout layout)
+    -> osq_dataset_t
   {
-    cuvs::preprocessing::quantize::bbq::detail::validate_layout_pair(ps.layout, document_layout());
+    cuvs::preprocessing::quantize::osq::detail::validate_layout_pair(ps.layout, document_layout());
     std::vector<float> host_data(static_cast<size_t>(ps.n_rows) * ps.dim);
     raft::update_host(host_data.data(), database.data(), host_data.size(), stream_);
     raft::resource::sync_stream(handle_);
 
-    return cuvs::preprocessing::quantize::bbq::detail::quantize_to_device(
+    return cuvs::preprocessing::quantize::osq::detail::quantize_to_device(
       handle_, host_data.data(), ps.n_rows, ps.dim, ps.metric, layout);
   }
 
   /** The query side of an asymmetric build, in `layout`; none for a symmetric one. */
-  auto quantize_query_database() -> std::optional<bbq_dataset_t>
+  auto quantize_query_database() -> std::optional<osq_dataset_t>
   {
     if (!ps.second_layout.has_value()) { return std::nullopt; }
     return quantize_database(ps.layout);
   }
 
   /** Builds from the document dataset alone, or against the query dataset when there is one. */
-  auto build_bbq_index(cagra::index_params const& params,
-                       bbq_dataset_t const& document,
-                       std::optional<bbq_dataset_t> const& query) -> device_bbq_index<float>
+  auto build_osq_index(cagra::index_params const& params,
+                       osq_dataset_t const& document,
+                       std::optional<osq_dataset_t> const& query) -> device_osq_index<float>
   {
-    std::optional<device_bbq_dataset_view<float, int64_t>> query_view;
+    std::optional<device_osq_dataset_view<float, int64_t>> query_view;
     if (query.has_value()) { query_view = query->view(); }
     return cagra::build(handle_, params, document.view(), query_view);
   }
@@ -107,7 +107,7 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
     params.metric                    = ps.metric;
     params.graph_degree              = ps.graph_degree;
     params.intermediate_graph_degree = 2 * ps.graph_degree;
-    // The BBQ path always uses nn-descent; pin the dense baseline to it as well so the two builds
+    // The OSQ path always uses nn-descent; pin the dense baseline to it as well so the two builds
     // differ only in the precision of the distances driving graph construction.
     params.graph_build_params =
       cagra::graph_build_params::nn_descent_params(params.intermediate_graph_degree, ps.metric);
@@ -196,36 +196,36 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
       reference_recall = search_recall(dense_index, ground_truth);
     }
 
-    double bbq_recall = 0.0;
+    double osq_recall = 0.0;
     {
       // `document` backs the view held by the built index, so it must outlive it.
       auto document    = quantize_database(document_layout());
       auto query       = quantize_query_database();
-      auto graph_index = build_bbq_index(default_index_params(), document, query);
+      auto graph_index = build_osq_index(default_index_params(), document, query);
       ASSERT_EQ(graph_index.graph_size(), static_cast<uint32_t>(ps.n_rows));
 
-      // Rebinding the uncompressed vectors is what makes the BBQ-built graph searchable.
+      // Rebinding the uncompressed vectors is what makes the OSQ-built graph searchable.
       auto index = cagra::update_dataset(handle_, std::move(graph_index), device_padded.view);
-      bbq_recall = search_recall(index, ground_truth);
+      osq_recall = search_recall(index, ground_truth);
     }
 
     const double min_recall = ps.min_recall_ratio * reference_recall;
     RAFT_LOG_INFO(
-      "CAGRA BBQ build (n_queries=%d, metric=%d, layout=%d, second_layout=%d): recall=%f, dense "
+      "CAGRAn OSQ build (n_queries=%d, metric=%d, layout=%d, second_layout=%d): recall=%f, dense "
       "reference=%f, retained=%.1f%% (required >= %.1f%%)",
       ps.n_queries,
       static_cast<int>(ps.metric),
       static_cast<int>(ps.layout),
       ps.second_layout.has_value() ? static_cast<int>(*ps.second_layout) : -1,
-      bbq_recall,
+      osq_recall,
       reference_recall,
-      100.0 * bbq_recall / reference_recall,
+      100.0 * osq_recall / reference_recall,
       100.0 * ps.min_recall_ratio);
 
     // A broken baseline would make the ratio check meaningless.
     ASSERT_GT(reference_recall, 0.7) << "the full-precision CAGRA baseline is unexpectedly poor";
-    EXPECT_GE(bbq_recall, min_recall)
-      << "recall " << bbq_recall << " retains only " << 100.0 * bbq_recall / reference_recall
+    EXPECT_GE(osq_recall, min_recall)
+      << "recall " << osq_recall << " retains only " << 100.0 * osq_recall / reference_recall
       << "% of the full-precision build's " << reference_recall;
   }
 
@@ -234,11 +234,11 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
   {
     auto document = quantize_database(document_layout());
     auto query    = quantize_query_database();
-    auto index    = build_bbq_index(default_index_params(), document, query);
+    auto index    = build_osq_index(default_index_params(), document, query);
 
     ASSERT_EQ(index.graph_size(), static_cast<uint32_t>(ps.n_rows));
     ASSERT_EQ(index.graph_degree(), static_cast<uint32_t>(ps.graph_degree));
-    // The BBQ dataset view is attached by default, so the index reports the quantized shape.
+    // The OSQ dataset view is attached by default, so the index reports the quantized shape.
     ASSERT_EQ(index.size(), static_cast<uint32_t>(ps.n_rows));
     ASSERT_EQ(index.dim(), static_cast<uint32_t>(ps.dim));
 
@@ -255,7 +255,7 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
   }
 
   /**
-   * A BBQ index file holds the graph alone: the codes and their quantizer live outside the
+   * An OSQ index file holds the graph alone: the codes and their quantizer live outside the
    * index, so the restored graph only becomes searchable once a dataset is reattached, and then
    * it answers exactly as the original did.
    */
@@ -272,12 +272,12 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
 
     auto document    = quantize_database(document_layout());
     auto query       = quantize_query_database();
-    auto graph_index = build_bbq_index(default_index_params(), document, query);
+    auto graph_index = build_osq_index(default_index_params(), document, query);
 
     std::stringstream stored;
     cagra::serialize(handle_, stored, graph_index);
 
-    device_bbq_index<float> restored{handle_};
+    device_osq_index<float> restored{handle_};
     cagra::deserialize(handle_, stored, &restored);
 
     ASSERT_EQ(restored.size(), graph_index.size());
@@ -304,7 +304,7 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
 
     auto document = quantize_database(document_layout());
     auto query    = quantize_query_database();
-    auto index    = build_bbq_index(params, document, query);
+    auto index    = build_osq_index(params, document, query);
 
     ASSERT_EQ(index.graph_size(), static_cast<uint32_t>(ps.n_rows));
     ASSERT_EQ(index.graph_degree(), static_cast<uint32_t>(ps.graph_degree));
@@ -312,7 +312,7 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
     EXPECT_EQ(index.dataset().data_view().codes.data_handle(), nullptr);
   }
 
-  /** Only NN-descent graph construction and the four BBQ metrics are accepted. */
+  /** Only NN-descent graph construction and the four OSQ metrics are accepted. */
   void testUnsupportedParams()
   {
     auto document = quantize_database(document_layout());
@@ -321,21 +321,21 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
     auto ivf_pq_params               = default_index_params();
     ivf_pq_params.graph_build_params = cagra::graph_build_params::ivf_pq_params(
       raft::matrix_extent<int64_t>(ps.n_rows, ps.dim), ps.metric);
-    EXPECT_THROW(build_bbq_index(ivf_pq_params, document, query), raft::exception);
+    EXPECT_THROW(build_osq_index(ivf_pq_params, document, query), raft::exception);
 
     auto iterative_params               = default_index_params();
     iterative_params.graph_build_params = cagra::graph_build_params::iterative_search_params();
-    EXPECT_THROW(build_bbq_index(iterative_params, document, query), raft::exception);
+    EXPECT_THROW(build_osq_index(iterative_params, document, query), raft::exception);
 
     auto l1_params   = default_index_params();
     l1_params.metric = cuvs::distance::DistanceType::L1;
-    EXPECT_THROW(build_bbq_index(l1_params, document, query), raft::exception);
+    EXPECT_THROW(build_osq_index(l1_params, document, query), raft::exception);
   }
 
   void SetUp() override
   {
     // nn-descent rejects packed_4b below sm_75.
-    if (ps.layout == cuvs::preprocessing::quantize::bbq::bbq_code_layout::packed_4b &&
+    if (ps.layout == cuvs::preprocessing::quantize::osq::osq_code_layout::packed_4b &&
         cuvs::neighbors::device_compute_capability() < 75) {
       GTEST_SKIP() << "packed_4b requires int4 tensor cores (compute capability 7.5 or newer)";
     }
@@ -357,7 +357,7 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
  private:
   raft::resources handle_;
   cuda::stream_ref stream_;
-  AnnCagraBbqInputs ps;
+  AnnCagraOsqInputs ps;
   rmm::device_uvector<float> database;
   rmm::device_uvector<float> search_queries;
 };
@@ -367,19 +367,19 @@ class AnnCagraBbqTest : public ::testing::TestWithParam<AnnCagraBbqInputs> {
  * codes navigates. Quality degrades gracefully as the codes get coarser, so the fraction of the
  * full-precision build's recall that must be retained is looser for the narrow codes.
  */
-inline const std::vector<AnnCagraBbqInputs> bbq_inputs = [] {
-  using cuvs::preprocessing::quantize::bbq::bbq_code_layout;
-  using opt_layout = std::optional<bbq_code_layout>;
-  const std::vector<std::tuple<bbq_code_layout, opt_layout, double>> code_specs{
-    {bbq_code_layout::packed_1b, opt_layout{}, 0.85},
-    {bbq_code_layout::transposed_2b, opt_layout{}, 0.92},
-    {bbq_code_layout::transposed_2b, opt_layout{bbq_code_layout::packed_1b}, 0.92},
-    {bbq_code_layout::packed_4b, opt_layout{}, 0.95},
-    {bbq_code_layout::packed_4b, opt_layout{bbq_code_layout::packed_1b}, 0.90},
-    {bbq_code_layout::transposed_4b, opt_layout{bbq_code_layout::packed_1b}, 0.90},
-    {bbq_code_layout::transposed_4b, opt_layout{bbq_code_layout::transposed_2b}, 0.88},
-    {bbq_code_layout::packed_7b, opt_layout{}, 0.95},
-    {bbq_code_layout::packed_8b, opt_layout{}, 0.95}};
+inline const std::vector<AnnCagraOsqInputs> osq_inputs = [] {
+  using cuvs::preprocessing::quantize::osq::osq_code_layout;
+  using opt_layout = std::optional<osq_code_layout>;
+  const std::vector<std::tuple<osq_code_layout, opt_layout, double>> code_specs{
+    {osq_code_layout::packed_1b, opt_layout{}, 0.85},
+    {osq_code_layout::transposed_2b, opt_layout{}, 0.92},
+    {osq_code_layout::transposed_2b, opt_layout{osq_code_layout::packed_1b}, 0.92},
+    {osq_code_layout::packed_4b, opt_layout{}, 0.95},
+    {osq_code_layout::packed_4b, opt_layout{osq_code_layout::packed_1b}, 0.90},
+    {osq_code_layout::transposed_4b, opt_layout{osq_code_layout::packed_1b}, 0.90},
+    {osq_code_layout::transposed_4b, opt_layout{osq_code_layout::transposed_2b}, 0.88},
+    {osq_code_layout::packed_7b, opt_layout{}, 0.95},
+    {osq_code_layout::packed_8b, opt_layout{}, 0.95}};
 
   // Many queries: AUTO selects the single-CTA search on every GPU (the query count exceeds twice
   // the SM count), which gives a stable recall. Fewer queries: AUTO selects the multi-CTA search
@@ -387,10 +387,10 @@ inline const std::vector<AnnCagraBbqInputs> bbq_inputs = [] {
   constexpr double small_query_slack = 0.04;
   const std::vector<std::pair<int, double>> query_sets{{500, 0.0}, {100, small_query_slack}};
 
-  std::vector<AnnCagraBbqInputs> out;
+  std::vector<AnnCagraOsqInputs> out;
   for (const auto& [n_queries, slack] : query_sets) {
     for (const auto& [layout, second_layout, min_recall_ratio] : code_specs) {
-      const auto batch = raft::util::itertools::product<AnnCagraBbqInputs>(
+      const auto batch = raft::util::itertools::product<AnnCagraOsqInputs>(
         {n_queries},
         {4000},  // n_rows
         {128},   // dim

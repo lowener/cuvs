@@ -308,8 +308,8 @@ ConfigureTest(
 )
 
 ConfigureTest(
-  NAME NEIGHBORS_ANN_CAGRA_BBQ_UINT32_TEST
-  PATH neighbors/ann_cagra/test_bbq_uint32_t.cu
+  NAME NEIGHBORS_ANN_CAGRA_OSQ_UINT32_TEST
+  PATH neighbors/ann_cagra/test_osq_uint32_t.cu
   GPUS 1
   PERCENT 100
 )
@@ -320,7 +320,7 @@ ConfigureTest(
        neighbors/ann_nn_descent/test_float_uint32_t.cu
        neighbors/ann_nn_descent/test_int8_t_uint32_t.cu
        neighbors/ann_nn_descent/test_uint8_t_uint32_t.cu
-       neighbors/ann_nn_descent/test_bbq_uint32_t.cu
+       neighbors/ann_nn_descent/test_osq_uint32_t.cu
   GPUS 1
   PERCENT 100
 )
@@ -516,7 +516,7 @@ ConfigureTest(
        preprocessing/product_quantization.cu
        preprocessing/rabitq_quantization.cu
        preprocessing/pca.cu
-       preprocessing/bbq_quantization.cu
+       preprocessing/osq_quantization.cu
   GPUS 1
   PERCENT 100
 )

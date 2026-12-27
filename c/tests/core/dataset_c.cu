@@ -8,7 +8,7 @@
 #include <cuvs/core/c_api.h>
 #include <cuvs/core/dataset.h>
 #include <cuvs/neighbors/cagra.h>
-#include <cuvs/preprocessing/quantize/bbq.h>
+#include <cuvs/preprocessing/quantize/osq.h>
 #include <dlpack/dlpack.h>
 
 #include <cuda_runtime.h>
@@ -239,7 +239,7 @@ TEST(DatasetC, MakeHostPaddedFromDevice)
   ASSERT_EQ(cuvsResourcesDestroy(res), CUVS_SUCCESS);
 }
 
-TEST(DatasetC, MakeBbqView)
+TEST(DatasetC, MakeOsqView)
 {
   constexpr int64_t n_rows = 4;
   constexpr int64_t dim    = 8;
@@ -269,8 +269,8 @@ TEST(DatasetC, MakeBbqView)
   auto sum_delta_tensor   = make_device_vector_tensor(sum_delta.data(), n_rows);
   auto row_norm_tensor    = make_device_vector_tensor(row_norm.data(), n_rows);
 
-  cuvsBbqQuantizer_t quantizer;
-  ASSERT_EQ(cuvsBbqQuantizerCreateView(&codes_tensor,
+  cuvsOsqQuantizer_t quantizer;
+  ASSERT_EQ(cuvsOsqQuantizerCreateView(&codes_tensor,
                                        &lower_tensor,
                                        &upper_tensor,
                                        &corrections_tensor,
@@ -279,14 +279,14 @@ TEST(DatasetC, MakeBbqView)
                                        &delta_tensor,
                                        &sum_delta_tensor,
                                        &row_norm_tensor,
-                                       CUVS_BBQ_CODE_LAYOUT_PACKED_1B,
+                                       CUVS_OSQ_CODE_LAYOUT_PACKED_1B,
                                        L2Expanded,
                                        0.0f,
                                        &quantizer),
             CUVS_SUCCESS);
 
   cuvsDataset_t dataset;
-  ASSERT_EQ(cuvsDatasetMakeBbqView(res, &quantizer, 1, &dataset), CUVS_SUCCESS);
+  ASSERT_EQ(cuvsDatasetMakeOsqView(res, &quantizer, 1, &dataset), CUVS_SUCCESS);
 
   cuvsDatasetLayout_t layout;
   cuvsDatasetMemType_t mem_type;
@@ -296,7 +296,7 @@ TEST(DatasetC, MakeBbqView)
   ASSERT_EQ(cuvsDatasetGetMemType(dataset, &mem_type), CUVS_SUCCESS);
   ASSERT_EQ(cuvsDatasetGetIsOwning(dataset, &is_owning), CUVS_SUCCESS);
   ASSERT_EQ(cuvsDatasetGetDtype(dataset, &dtype), CUVS_SUCCESS);
-  EXPECT_EQ(layout, CUVS_DATASET_LAYOUT_BBQ);
+  EXPECT_EQ(layout, CUVS_DATASET_LAYOUT_OSQ);
   EXPECT_EQ(mem_type, CUVS_DATASET_MEM_TYPE_DEVICE);
   EXPECT_FALSE(is_owning);
   EXPECT_EQ(dtype.code, kDLFloat);
@@ -306,8 +306,8 @@ TEST(DatasetC, MakeBbqView)
 
   rmm::device_uvector<uint8_t> codes_4t(n_rows * 4, stream);
   auto codes_4t_tensor = make_device_matrix_tensor(codes_4t.data(), n_rows, 4);
-  cuvsBbqQuantizer_t quantizer_4t;
-  ASSERT_EQ(cuvsBbqQuantizerCreateView(&codes_4t_tensor,
+  cuvsOsqQuantizer_t quantizer_4t;
+  ASSERT_EQ(cuvsOsqQuantizerCreateView(&codes_4t_tensor,
                                        &lower_tensor,
                                        &upper_tensor,
                                        &corrections_tensor,
@@ -316,22 +316,22 @@ TEST(DatasetC, MakeBbqView)
                                        &delta_tensor,
                                        &sum_delta_tensor,
                                        &row_norm_tensor,
-                                       CUVS_BBQ_CODE_LAYOUT_TRANSPOSED_4B,
+                                       CUVS_OSQ_CODE_LAYOUT_TRANSPOSED_4B,
                                        L2Expanded,
                                        0.0f,
                                        &quantizer_4t),
             CUVS_SUCCESS);
 
-  cuvsBbqQuantizer_t quantizers[] = {quantizer, quantizer_4t};
+  cuvsOsqQuantizer_t quantizers[] = {quantizer, quantizer_4t};
   cuvsDataset_t asymmetric_dataset;
-  ASSERT_EQ(cuvsDatasetMakeBbqView(res, quantizers, 2, &asymmetric_dataset), CUVS_SUCCESS);
+  ASSERT_EQ(cuvsDatasetMakeOsqView(res, quantizers, 2, &asymmetric_dataset), CUVS_SUCCESS);
   ASSERT_EQ(cuvsDatasetGetLayout(asymmetric_dataset, &layout), CUVS_SUCCESS);
-  EXPECT_EQ(layout, CUVS_DATASET_LAYOUT_BBQ);
+  EXPECT_EQ(layout, CUVS_DATASET_LAYOUT_OSQ);
 
   ASSERT_EQ(cuvsDatasetDestroy(asymmetric_dataset), CUVS_SUCCESS);
 
-  cuvsBbqQuantizer_t quantizer_other_centroid;
-  ASSERT_EQ(cuvsBbqQuantizerCreateView(&codes_4t_tensor,
+  cuvsOsqQuantizer_t quantizer_other_centroid;
+  ASSERT_EQ(cuvsOsqQuantizerCreateView(&codes_4t_tensor,
                                        &lower_tensor,
                                        &upper_tensor,
                                        &corrections_tensor,
@@ -340,21 +340,21 @@ TEST(DatasetC, MakeBbqView)
                                        &delta_tensor,
                                        &sum_delta_tensor,
                                        &row_norm_tensor,
-                                       CUVS_BBQ_CODE_LAYOUT_TRANSPOSED_4B,
+                                       CUVS_OSQ_CODE_LAYOUT_TRANSPOSED_4B,
                                        L2Expanded,
                                        1.5f,
                                        &quantizer_other_centroid),
             CUVS_SUCCESS);
 
-  cuvsBbqQuantizer_t mismatched_quantizers[] = {quantizer, quantizer_other_centroid};
+  cuvsOsqQuantizer_t mismatched_quantizers[] = {quantizer, quantizer_other_centroid};
   cuvsDataset_t mismatched_dataset           = nullptr;
-  EXPECT_EQ(cuvsDatasetMakeBbqView(res, mismatched_quantizers, 2, &mismatched_dataset),
+  EXPECT_EQ(cuvsDatasetMakeOsqView(res, mismatched_quantizers, 2, &mismatched_dataset),
             CUVS_ERROR);
   EXPECT_EQ(mismatched_dataset, nullptr);
 
-  ASSERT_EQ(cuvsBbqQuantizerDestroy(quantizer_other_centroid), CUVS_SUCCESS);
-  ASSERT_EQ(cuvsBbqQuantizerDestroy(quantizer_4t), CUVS_SUCCESS);
-  ASSERT_EQ(cuvsBbqQuantizerDestroy(quantizer), CUVS_SUCCESS);
+  ASSERT_EQ(cuvsOsqQuantizerDestroy(quantizer_other_centroid), CUVS_SUCCESS);
+  ASSERT_EQ(cuvsOsqQuantizerDestroy(quantizer_4t), CUVS_SUCCESS);
+  ASSERT_EQ(cuvsOsqQuantizerDestroy(quantizer), CUVS_SUCCESS);
   ASSERT_EQ(cuvsResourcesDestroy(res), CUVS_SUCCESS);
 
   free_tensor(codes_tensor);

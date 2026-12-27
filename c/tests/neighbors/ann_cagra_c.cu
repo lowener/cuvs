@@ -10,7 +10,7 @@
 #include <cuvs/core/c_api.h>
 #include <cuvs/core/dataset.h>
 #include <cuvs/distance/distance.hpp>
-#include <cuvs/preprocessing/quantize/bbq.h>
+#include <cuvs/preprocessing/quantize/osq.h>
 #include <dlpack/dlpack.h>
 
 #include <cstdint>
@@ -242,7 +242,7 @@ TEST(CagraC, BuildSearch)
   cuvsResourcesDestroy(res);
 }
 
-TEST(CagraC, BuildBbqGraphAndAttachDataset)
+TEST(CagraC, BuildOsqGraphAndAttachDataset)
 {
   constexpr int64_t n_rows = 64;
   constexpr int64_t dim    = 32;
@@ -288,8 +288,8 @@ TEST(CagraC, BuildBbqGraphAndAttachDataset)
   auto row_norm_tensor    = make_device_vector_tensor(row_norm.data(), n_rows);
   auto dense_tensor       = make_device_matrix_tensor(dense.data(), n_rows, dim);
 
-  cuvsBbqQuantizer_t quantizer;
-  ASSERT_EQ(cuvsBbqQuantizerCreateView(&codes_tensor,
+  cuvsOsqQuantizer_t quantizer;
+  ASSERT_EQ(cuvsOsqQuantizerCreateView(&codes_tensor,
                                        &lower_tensor,
                                        &upper_tensor,
                                        &corrections_tensor,
@@ -298,14 +298,14 @@ TEST(CagraC, BuildBbqGraphAndAttachDataset)
                                        &delta_tensor,
                                        &sum_delta_tensor,
                                        &row_norm_tensor,
-                                       CUVS_BBQ_CODE_LAYOUT_PACKED_8B,
+                                       CUVS_OSQ_CODE_LAYOUT_PACKED_8B,
                                        L2Expanded,
                                        0.0f,
                                        &quantizer),
             CUVS_SUCCESS);
 
-  cuvsDataset_t bbq_dataset;
-  ASSERT_EQ(cuvsDatasetMakeBbqView(res, &quantizer, 1, &bbq_dataset), CUVS_SUCCESS);
+  cuvsDataset_t osq_dataset;
+  ASSERT_EQ(cuvsDatasetMakeOsqView(res, &quantizer, 1, &osq_dataset), CUVS_SUCCESS);
 
   cuvsCagraIndexParams_t params;
   ASSERT_EQ(cuvsCagraIndexParamsCreate(&params), CUVS_SUCCESS);
@@ -317,7 +317,7 @@ TEST(CagraC, BuildBbqGraphAndAttachDataset)
 
   cuvsCagraIndex_t index;
   ASSERT_EQ(cuvsCagraIndexCreate(&index), CUVS_SUCCESS);
-  ASSERT_EQ(cuvsCagraBuild(res, params, bbq_dataset, index), CUVS_SUCCESS);
+  ASSERT_EQ(cuvsCagraBuild(res, params, osq_dataset, index), CUVS_SUCCESS);
 
   DLManagedTensor graph_tensor{};
   ASSERT_EQ(cuvsCagraIndexGetGraph(index, &graph_tensor), CUVS_SUCCESS);
@@ -351,7 +351,7 @@ TEST(CagraC, BuildBbqGraphAndAttachDataset)
                            &distances_tensor,
                            filter),
             CUVS_ERROR);
-  EXPECT_NE(std::string(cuvsGetLastErrorText()).find("BBQ-built"), std::string::npos);
+  EXPECT_NE(std::string(cuvsGetLastErrorText()).find("OSQ-built"), std::string::npos);
 
   cuvsDataset_t padded_dataset;
   ASSERT_EQ(cuvsDatasetMakePaddedView(res, &dense_tensor, &padded_dataset), CUVS_SUCCESS);
@@ -370,8 +370,8 @@ TEST(CagraC, BuildBbqGraphAndAttachDataset)
   ASSERT_EQ(cuvsCagraIndexDestroy(index), CUVS_SUCCESS);
   ASSERT_EQ(cuvsDatasetDestroy(padded_dataset), CUVS_SUCCESS);
   ASSERT_EQ(cuvsCagraIndexParamsDestroy(params), CUVS_SUCCESS);
-  ASSERT_EQ(cuvsDatasetDestroy(bbq_dataset), CUVS_SUCCESS);
-  ASSERT_EQ(cuvsBbqQuantizerDestroy(quantizer), CUVS_SUCCESS);
+  ASSERT_EQ(cuvsDatasetDestroy(osq_dataset), CUVS_SUCCESS);
+  ASSERT_EQ(cuvsOsqQuantizerDestroy(quantizer), CUVS_SUCCESS);
   ASSERT_EQ(cuvsResourcesDestroy(res), CUVS_SUCCESS);
 
   free_tensor(codes_tensor);

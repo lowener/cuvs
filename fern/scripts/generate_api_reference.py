@@ -4831,6 +4831,7 @@ def python_title(module: str) -> str:
     replacements = {
         "Mg": "Multi-GPU",
         "Ivf": "IVF",
+        "Osq": "OSQ",
         "Pq": "PQ",
         "Sq": "SQ",
         "Pca": "PCA",
@@ -6039,6 +6040,7 @@ def api_route_title(slug: str) -> str:
         "kmeans": "Kmeans",
         "mg": "Multi GPU",
         "nn": "NN",
+        "osq": "OSQ",
         "pca": "PCA",
         "pq": "PQ",
         "rabitq": "RaBitQ",
@@ -6155,6 +6157,7 @@ def native_page_title(source: str) -> str:
     replacements = {
         "C Api": "C API",
         "Ivf": "IVF",
+        "Osq": "OSQ",
         "Pq": "PQ",
         "Sq": "SQ",
         "Pca": "PCA",

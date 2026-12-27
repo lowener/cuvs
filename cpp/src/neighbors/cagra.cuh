@@ -46,7 +46,7 @@ void index<T, IdxT, DatasetViewT>::compute_dataset_norms_(raft::resources const&
                 nb::is_standard_dataset_view_v<DatasetViewT>) {
     rm_dataset = nb::dense_row_major_view(dataset_);
   } else if constexpr (nb::is_vpq_dataset_view_v<DatasetViewT> ||
-                       nb::is_bbq_dataset_view_v<DatasetViewT>) {
+                       nb::is_osq_dataset_view_v<DatasetViewT>) {
     skip_norms = true;
   }
 
@@ -308,8 +308,8 @@ auto build(raft::resources const& res, const index_params& params, DatasetViewT 
 
   // Dense paths build the graph and optionally attach the input dataset view. Host indexes remain
   // non-searchable until the type-changing update_dataset(...) supplies a device-padded dataset.
-  if constexpr (cuvs::neighbors::is_device_bbq_dataset_view_v<DatasetViewT>) {
-    return cuvs::neighbors::cagra::detail::build_from_bbq_dataset<T, IdxT, DatasetViewT>(
+  if constexpr (cuvs::neighbors::is_device_osq_dataset_view_v<DatasetViewT>) {
+    return cuvs::neighbors::cagra::detail::build_from_osq_dataset<T, IdxT, DatasetViewT>(
       res, params, dataset);
   } else if constexpr (cuvs::neighbors::is_device_vpq_dataset_view_v<DatasetViewT>) {
     auto effective_params = params;
@@ -359,7 +359,7 @@ auto build(raft::resources const& res, const index_params& params, DatasetViewT 
 }
 
 /**
- * @brief Build the index from a BBQ dataset: the graph is built from the symmetric distances
+ * @brief Build the index from an OSQ dataset: the graph is built from the symmetric distances
  * between the codes of @p dataset or, when @p dataset_query is given, from the asymmetric
  * distances between the codes of @p dataset and the wider codes of @p dataset_query.
  *
@@ -367,7 +367,7 @@ auto build(raft::resources const& res, const index_params& params, DatasetViewT 
  * @p dataset.
  */
 template <typename DatasetViewT>
-  requires cuvs::neighbors::is_device_bbq_dataset_view_v<DatasetViewT>
+  requires cuvs::neighbors::is_device_osq_dataset_view_v<DatasetViewT>
 auto build(raft::resources const& res,
            const index_params& params,
            DatasetViewT const& dataset,
@@ -376,7 +376,7 @@ auto build(raft::resources const& res,
 {
   using index_type = cuvs::neighbors::cagra::cagra_index_t<DatasetViewT>;
   return cuvs::neighbors::cagra::detail::
-    build_from_bbq_dataset<typename index_type::value_type, uint32_t, DatasetViewT>(
+    build_from_osq_dataset<typename index_type::value_type, uint32_t, DatasetViewT>(
       res, params, dataset, dataset_query);
 }
 

@@ -520,30 +520,30 @@ public interface CagraIndex extends AutoCloseable {
     }
 
     /**
-     * Builds the CAGRA graph from one BBQ encoding of the vectors, used on both sides of every
+     * Builds the CAGRA graph from one OSQ encoding of the vectors, used on both sides of every
      * distance. Only nn-descent graph construction is supported.
      *
      * <p>The index stores views over the quantizer's matrices rather than copying them, so they
      * must stay open for as long as the index is in use. Unless a dense dataset is attached with
-     * {@link FromBbqBuilder#withDenseDataset(CuVSMatrix)}, the index can't be searched until
+     * {@link FromOsqBuilder#withDenseDataset(CuVSMatrix)}, the index can't be searched until
      * {@link CagraIndex#updateDataset(PaddedDatasetView)} or
      * {@link CagraIndex#updateDataset(PaddedDataset)} attaches one.
      *
      * @param quantizer the encoded vectors
      * @return a builder for the optional inputs
      */
-    default FromBbqBuilder fromBbq(BbqQuantizer quantizer) {
-      throw notImplemented("fromBbq");
+    default FromOsqBuilder fromOsq(OsqQuantizer quantizer) {
+      throw notImplemented("fromOsq");
     }
 
     /**
-     * Builds the CAGRA graph from two BBQ encodings of the same vectors at different precisions.
+     * Builds the CAGRA graph from two OSQ encodings of the same vectors at different precisions.
      * They can be given in either order: cuVS uses the lower-precision one for the stored side of
      * every distance and the other one for the query side. The supported pairs of layouts are
      * {@code PACKED_1B} with {@code PACKED_4B}, {@code TRANSPOSED_2B} or {@code TRANSPOSED_4B}, and
      * {@code TRANSPOSED_2B} with {@code TRANSPOSED_4B}.
      *
-     * <p>Otherwise this behaves like {@link #fromBbq(BbqQuantizer)}, and both quantizers must stay
+     * <p>Otherwise this behaves like {@link #fromOsq(OsqQuantizer)}, and both quantizers must stay
      * open for as long as the index is in use.
      *
      * @param quantizer one encoding of the vectors
@@ -551,8 +551,8 @@ public interface CagraIndex extends AutoCloseable {
      * @return a builder for the optional inputs
      * @throws IllegalArgumentException if both quantizers use the same layout
      */
-    default FromBbqBuilder fromBbq(BbqQuantizer quantizer, BbqQuantizer other) {
-      throw notImplemented("fromBbq");
+    default FromOsqBuilder fromOsq(OsqQuantizer quantizer, OsqQuantizer other) {
+      throw notImplemented("fromOsq");
     }
 
     /**
@@ -647,28 +647,28 @@ public interface CagraIndex extends AutoCloseable {
      * @param dataset a {@link CuVSMatrix} object containing the vectors
      * @return an instance of this Builder
      * @deprecated Use {@link #fromDataset(CuVSMatrix)}. To create an index from a graph or from
-     *     BBQ quantizers, pass the dataset to {@link #fromGraph(CagraIndexParams.CuvsDistanceType,
-     *     CuVSMatrix, CuVSMatrix)} or {@link FromBbqBuilder#withDenseDataset(CuVSMatrix)}.
+     *     OSQ quantizers, pass the dataset to {@link #fromGraph(CagraIndexParams.CuvsDistanceType,
+     *     CuVSMatrix, CuVSMatrix)} or {@link FromOsqBuilder#withDenseDataset(CuVSMatrix)}.
      */
     @Deprecated(since = "26.12", forRemoval = true)
     Builder withDataset(CuVSMatrix dataset);
 
     /**
-     * Builds the graph from one or two encoded BBQ representations. An optional dense dataset
+     * Builds the graph from one or two encoded OSQ representations. An optional dense dataset
      * supplied with {@link #withDataset(CuVSMatrix)} is attached before search; otherwise call
      * {@link CagraIndex#updateDataset(PaddedDatasetView)} or
      * {@link CagraIndex#updateDataset(PaddedDataset)} before searching.
      *
      * <p>The index stores views over the quantizer tensors rather than copying them, so they must
      * stay open for as long as the index is in use. A dense dataset passed to
-     * {@link #withDataset(CuVSMatrix)} is owned by the index, as it is for a non-BBQ build, and is
+     * {@link #withDataset(CuVSMatrix)} is owned by the index, as it is for a non-OSQ build, and is
      * closed with it.
      *
-     * @deprecated Use {@link #fromBbq(BbqQuantizer)} or {@link #fromBbq(BbqQuantizer,
-     *     BbqQuantizer)}.
+     * @deprecated Use {@link #fromOsq(OsqQuantizer)} or {@link #fromOsq(OsqQuantizer,
+     *     OsqQuantizer)}.
      */
     @Deprecated(since = "26.12", forRemoval = true)
-    Builder withBbqDataset(BbqQuantizer... quantizers);
+    Builder withOsqDataset(OsqQuantizer... quantizers);
 
     /**
      * Registers an instance of configured {@link CagraIndexParams} with this
@@ -677,7 +677,7 @@ public interface CagraIndex extends AutoCloseable {
      * @param cagraIndexParameters An instance of CagraIndexParams.
      * @return An instance of this Builder.
      * @deprecated Use {@link FromDatasetBuilder#withIndexParams(CagraIndexParams)} or
-     *     {@link FromBbqBuilder#withIndexParams(CagraIndexParams)}. An index created from a graph
+     *     {@link FromOsqBuilder#withIndexParams(CagraIndexParams)}. An index created from a graph
      *     takes its metric as an argument of {@link #fromGraph(CagraIndexParams.CuvsDistanceType,
      *     CuVSMatrix, CuVSMatrix)}.
      */
@@ -687,7 +687,7 @@ public interface CagraIndex extends AutoCloseable {
     /**
      * Builds and returns an instance of CagraIndex. With a dataset alone, {@link #withIndexParams}
      * is optional, and without it the index is built with the defaults of
-     * {@link CagraIndexParams.Builder}. With BBQ quantizers it is optional too, and without it the
+     * {@link CagraIndexParams.Builder}. With OSQ quantizers it is optional too, and without it the
      * index is built with those defaults and the quantizers' metric. With a graph it is required,
      * because the index takes its metric from it. With a stream to load it is not allowed,
      * because the loaded index has its own.
@@ -737,10 +737,10 @@ public interface CagraIndex extends AutoCloseable {
   }
 
   /**
-   * Builds a {@link CagraIndex} from BBQ-encoded vectors. Returned by
-   * {@link Builder#fromBbq(BbqQuantizer)} and {@link Builder#fromBbq(BbqQuantizer, BbqQuantizer)}.
+   * Builds a {@link CagraIndex} from OSQ-encoded vectors. Returned by
+   * {@link Builder#fromOsq(OsqQuantizer)} and {@link Builder#fromOsq(OsqQuantizer, OsqQuantizer)}.
    */
-  interface FromBbqBuilder {
+  interface FromOsqBuilder {
 
     /**
      * Attaches full-precision vectors once the graph is built, so that the index can be searched
@@ -751,7 +751,7 @@ public interface CagraIndex extends AutoCloseable {
      * @return this builder
      * @throws IllegalStateException if called more than once
      */
-    FromBbqBuilder withDenseDataset(CuVSMatrix dataset);
+    FromOsqBuilder withDenseDataset(CuVSMatrix dataset);
 
     /**
      * Sets the build parameters. Their graph build algorithm must be
@@ -766,7 +766,7 @@ public interface CagraIndex extends AutoCloseable {
      *     for a metric other than the quantizers'
      * @throws IllegalStateException if called more than once
      */
-    FromBbqBuilder withIndexParams(CagraIndexParams indexParams);
+    FromOsqBuilder withIndexParams(CagraIndexParams indexParams);
 
     /**
      * Builds the index. A builder creates one index, so this can be called only once,

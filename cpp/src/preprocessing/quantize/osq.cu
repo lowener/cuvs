@@ -3,15 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "detail/bbq_quantizer.cuh"
-#include <cuvs/core/dataset/bbq.hpp>
+#include "detail/osq_quantizer.cuh"
+#include <cuvs/core/dataset/osq.hpp>
 
 #include <raft/core/device_mdarray.hpp>
 #include <raft/core/device_mdspan.hpp>
 #include <raft/core/resources.hpp>
 #include <raft/linalg/map.cuh>
 
-namespace cuvs::preprocessing::quantize::bbq {
+namespace cuvs::preprocessing::quantize::osq {
 namespace helpers {
 void resolve_dequant_factors(
   raft::resources const& res,
@@ -20,7 +20,7 @@ void resolve_dequant_factors(
   raft::device_vector_view<const float, int64_t> lower_intervals,
   raft::device_vector_view<const float, int64_t> upper_intervals,
   raft::device_vector_view<const int32_t, int64_t> quantized_component_sums,
-  bbq_code_layout layout)
+  osq_code_layout layout)
 {
   const auto n_rows = dequant_delta.extent(0);
   RAFT_EXPECTS(dequant_sum_delta.extent(0) == n_rows && lower_intervals.extent(0) == n_rows &&
@@ -50,7 +50,7 @@ void build(raft::resources const& res,
   detail::build(res, dense_dataset, quantizer);
 }
 
-cuvs::device_bbq_dataset<float, int64_t> make_device_bbq_dataset(raft::resources const& res,
+cuvs::device_osq_dataset<float, int64_t> make_device_osq_dataset(raft::resources const& res,
                                                                  const params params,
                                                                  int64_t n_rows,
                                                                  uint32_t dim)
@@ -61,8 +61,8 @@ cuvs::device_bbq_dataset<float, int64_t> make_device_bbq_dataset(raft::resources
 void transform(raft::resources const& res,
                const params params,
                raft::device_matrix_view<const float, int64_t> dense_dataset,
-               cuvs::device_bbq_dataset<float, int64_t>::view_type out)
+               cuvs::device_osq_dataset<float, int64_t>::view_type out)
 {
   detail::transform(res, params, dense_dataset, out);
 }
-}  // namespace cuvs::preprocessing::quantize::bbq
+}  // namespace cuvs::preprocessing::quantize::osq

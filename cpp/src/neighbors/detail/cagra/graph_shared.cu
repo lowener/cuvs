@@ -9,7 +9,7 @@
 #include "utils.hpp"
 
 // TODO: This shouldn't be invoking anything from spatial/knn
-#include "../../../preprocessing/quantize/detail/bbq_distance.cuh"
+#include "../../../preprocessing/quantize/detail/osq_distance.cuh"
 #include "../ann_utils.cuh"
 
 #include <raft/core/copy.cuh>
@@ -181,35 +181,35 @@ void launch_sort_knn_graph_impl(raft::resources const& res,
   RAFT_CUDA_TRY(cudaGetLastError());
 }
 
-using bbq_encoding_view_t = cuvs::preprocessing::quantize::bbq::detail::bbq_encoding_view_t;
+using osq_encoding_view_t = cuvs::preprocessing::quantize::osq::detail::osq_encoding_view_t;
 template <typename DataT>
-using bbq_quantizer_view_t = cuvs::preprocessing::quantize::bbq::quantizer_view<const DataT>;
+using osq_quantizer_view_t = cuvs::preprocessing::quantize::osq::quantizer_view<const DataT>;
 
 /**
  * Distance between two dataset rows in quantized space
  *
  */
 template <typename DataT>
-__device__ __forceinline__ float bbq_row_distance(
-  const bbq_encoding_view_t& encoding_document,
-  const bbq_quantizer_view_t<DataT>& quantizer_document,
-  const bbq_encoding_view_t& encoding_query,
-  const bbq_quantizer_view_t<DataT>& quantizer_query,
+__device__ __forceinline__ float osq_row_distance(
+  const osq_encoding_view_t& encoding_document,
+  const osq_quantizer_view_t<DataT>& quantizer_document,
+  const osq_encoding_view_t& encoding_query,
+  const osq_quantizer_view_t<DataT>& quantizer_query,
   cuvs::distance::DistanceType metric,
   int64_t row_document,
   int64_t row_query)
 {
-  namespace bbq_detail = cuvs::preprocessing::quantize::bbq::detail;
+  namespace osq_detail = cuvs::preprocessing::quantize::osq::detail;
   const uint32_t raw =
-    bbq_detail::code_inner_product(&encoding_document.codes(row_document, 0),
+    osq_detail::code_inner_product(&encoding_document.codes(row_document, 0),
                                    quantizer_document.layout,
                                    &encoding_query.codes(row_query, 0),
                                    quantizer_query.layout,
-                                   bbq_detail::get_encoded_row_length(encoding_document));
-  return bbq_detail::bbq_calculate_metric(
+                                   osq_detail::get_encoded_row_length(encoding_document));
+  return osq_detail::osq_calculate_metric(
     raw,
-    bbq_detail::get_dequant_factors(encoding_document, row_document),
-    bbq_detail::get_dequant_factors(encoding_query, row_query),
+    osq_detail::get_dequant_factors(encoding_document, row_document),
+    osq_detail::get_dequant_factors(encoding_query, row_query),
     encoding_document,
     encoding_query,
     quantizer_document,
@@ -220,10 +220,10 @@ __device__ __forceinline__ float bbq_row_distance(
 }
 
 template <typename DataT, int numElementsPerThread>
-__global__ void kern_sort_bbq(const bbq_encoding_view_t encoding_document,
-                              const bbq_quantizer_view_t<DataT> quantizer_document,
-                              const bbq_encoding_view_t encoding_query,
-                              const bbq_quantizer_view_t<DataT> quantizer_query,
+__global__ void kern_sort_osq(const osq_encoding_view_t encoding_document,
+                              const osq_quantizer_view_t<DataT> quantizer_document,
+                              const osq_encoding_view_t encoding_query,
+                              const osq_quantizer_view_t<DataT> quantizer_query,
                               uint32_t* const knn_graph,  // [graph_size, graph_degree]
                               const uint32_t graph_size,
                               const uint32_t graph_degree,
@@ -245,7 +245,7 @@ __global__ void kern_sort_bbq(const bbq_encoding_view_t encoding_document,
       continue;
     }
     const uint32_t dst_node = knn_graph[k + static_cast<uint64_t>(graph_degree) * src_node];
-    my_keys[i]              = bbq_row_distance(encoding_document,
+    my_keys[i]              = osq_row_distance(encoding_document,
                                   quantizer_document,
                                   encoding_query,
                                   quantizer_query,
@@ -266,24 +266,24 @@ __global__ void kern_sort_bbq(const bbq_encoding_view_t encoding_document,
 }
 
 template <typename DataT>
-using sort_bbq_kernel_type = void (*)(bbq_encoding_view_t,
-                                      bbq_quantizer_view_t<DataT>,
-                                      bbq_encoding_view_t,
-                                      bbq_quantizer_view_t<DataT>,
+using sort_osq_kernel_type = void (*)(osq_encoding_view_t,
+                                      osq_quantizer_view_t<DataT>,
+                                      osq_encoding_view_t,
+                                      osq_quantizer_view_t<DataT>,
                                       uint32_t*,
                                       uint32_t,
                                       uint32_t,
                                       cuvs::distance::DistanceType);
 
 template <typename DataT>
-auto select_sort_bbq_kernel(uint32_t degree) -> sort_bbq_kernel_type<DataT>
+auto select_sort_osq_kernel(uint32_t degree) -> sort_osq_kernel_type<DataT>
 {
-  if (degree <= raft::WarpSize * 1) { return kern_sort_bbq<DataT, 1>; }
-  if (degree <= raft::WarpSize * 2) { return kern_sort_bbq<DataT, 2>; }
-  if (degree <= raft::WarpSize * 4) { return kern_sort_bbq<DataT, 4>; }
-  if (degree <= raft::WarpSize * 8) { return kern_sort_bbq<DataT, 8>; }
-  if (degree <= raft::WarpSize * 16) { return kern_sort_bbq<DataT, 16>; }
-  if (degree <= kMaxSortDegree) { return kern_sort_bbq<DataT, kMaxSortElementsPerThread>; }
+  if (degree <= raft::WarpSize * 1) { return kern_sort_osq<DataT, 1>; }
+  if (degree <= raft::WarpSize * 2) { return kern_sort_osq<DataT, 2>; }
+  if (degree <= raft::WarpSize * 4) { return kern_sort_osq<DataT, 4>; }
+  if (degree <= raft::WarpSize * 8) { return kern_sort_osq<DataT, 8>; }
+  if (degree <= raft::WarpSize * 16) { return kern_sort_osq<DataT, 16>; }
+  if (degree <= kMaxSortDegree) { return kern_sort_osq<DataT, kMaxSortElementsPerThread>; }
   RAFT_FAIL(
     "The degree of input knn graph is too large (%u). It must be equal to or smaller than %lu.",
     degree,
@@ -291,23 +291,23 @@ auto select_sort_bbq_kernel(uint32_t degree) -> sort_bbq_kernel_type<DataT>
 }
 
 template <typename DataT>
-void sort_knn_graph_bbq_impl(raft::resources const& res,
+void sort_knn_graph_osq_impl(raft::resources const& res,
                              cuvs::distance::DistanceType metric,
-                             cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t> document,
-                             cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t> query,
+                             cuvs::neighbors::device_osq_dataset_view<DataT, int64_t> document,
+                             cuvs::neighbors::device_osq_dataset_view<DataT, int64_t> query,
                              raft::host_matrix_view<uint32_t, int64_t, raft::row_major> knn_graph)
 {
-  namespace bbq_detail  = cuvs::preprocessing::quantize::bbq::detail;
-  using bbq_code_layout = cuvs::preprocessing::quantize::bbq::bbq_code_layout;
+  namespace osq_detail  = cuvs::preprocessing::quantize::osq::detail;
+  using osq_code_layout = cuvs::preprocessing::quantize::osq::osq_code_layout;
 
   const auto quantizer_document = document.manifest_view();
   const auto quantizer_query    = query.manifest_view();
   const auto document_layout    = quantizer_document.layout;
   const auto query_layout       = quantizer_query.layout;
-  bbq_detail::check_same_quantizer<DataT>(res, quantizer_document, quantizer_query);
+  osq_detail::check_same_quantizer<DataT>(res, quantizer_document, quantizer_query);
   RAFT_EXPECTS(document_layout == query_layout ||
-                 bbq_detail::is_asymmetric_layout_pair(document_layout, query_layout),
-               "Unsupported BBQ (document, query) layout pair (%d, %d). Supported asymmetric "
+                 osq_detail::is_asymmetric_layout_pair(document_layout, query_layout),
+               "Unsupported OSQ (document, query) layout pair (%d, %d). Supported asymmetric "
                "pairs: (packed_1b, packed_4b), (packed_1b, transposed_2b), "
                "(packed_1b, transposed_4b), (transposed_2b, transposed_4b).",
                static_cast<int>(document_layout),
@@ -319,28 +319,28 @@ void sort_knn_graph_bbq_impl(raft::resources const& res,
                  metric == cuvs::distance::DistanceType::InnerProduct ||
                  metric == cuvs::distance::DistanceType::CosineExpanded,
                "Unsupported metric. Only L2Expanded, L2SqrtExpanded, InnerProduct and "
-               "CosineExpanded are supported for a BBQ-quantized dataset");
+               "CosineExpanded are supported for an OSQ-quantized dataset");
 
   auto const graph_size   = static_cast<uint32_t>(knn_graph.extent(0));
   auto const graph_degree = static_cast<uint32_t>(knn_graph.extent(1));
-  auto kernel             = select_sort_bbq_kernel<DataT>(graph_degree);
+  auto kernel             = select_sort_osq_kernel<DataT>(graph_degree);
   // The code inner products read both rows as uint32_t words, and a bit-sliced layout starts
   // every plane at a multiple of the plane stride, so each plane must be 4-byte aligned.
   for (const auto& dataset : {document, query}) {
-    const auto row_length = bbq_detail::get_encoded_row_length(dataset.data_view());
+    const auto row_length = osq_detail::get_encoded_row_length(dataset.data_view());
     const auto planes =
-      static_cast<uint32_t>(bbq_detail::get_code_planes(dataset.manifest_view().layout));
+      static_cast<uint32_t>(osq_detail::get_code_planes(dataset.manifest_view().layout));
     RAFT_EXPECTS(row_length % (4u * planes) == 0,
-                 "Sorting a BBQ-quantized kNN graph requires the encoded row length to be a "
+                 "Sorting an OSQ-quantized kNN graph requires the encoded row length to be a "
                  "multiple of 4*n_planes for 32-bit aligned plane loads, got %u with n_planes = %u",
                  row_length,
                  planes);
   }
   // A packed_1b document is promoted to 4-bit width one 32-dimension word at a time, which only
   // covers the packed_4b query row exactly when the dimensionality is a multiple of 32.
-  RAFT_EXPECTS(query_layout != bbq_code_layout::packed_4b || document_layout == query_layout ||
+  RAFT_EXPECTS(query_layout != osq_code_layout::packed_4b || document_layout == query_layout ||
                  document.dim() % 32 == 0,
-               "Sorting a BBQ-quantized kNN graph with packed_1b codes against packed_4b ones "
+               "Sorting an OSQ-quantized kNN graph with packed_1b codes against packed_4b ones "
                "requires the dataset dim to be a multiple of 32, got %u",
                document.dim());
 
@@ -395,22 +395,22 @@ CUVS_DEFINE_CAGRA_GRAPH_SORT(uint8_t)
 
 #undef CUVS_DEFINE_CAGRA_GRAPH_SORT
 
-#define CUVS_DEFINE_CAGRA_GRAPH_SORT_BBQ(DataT)                                                 \
-  void sort_knn_graph_bbq(raft::resources const& res,                                           \
+#define CUVS_DEFINE_CAGRA_GRAPH_SORT_OSQ(DataT)                                                 \
+  void sort_knn_graph_osq(raft::resources const& res,                                           \
                           cuvs::distance::DistanceType metric,                                  \
-                          cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t> document,    \
-                          cuvs::neighbors::device_bbq_dataset_view<DataT, int64_t> query,       \
+                          cuvs::neighbors::device_osq_dataset_view<DataT, int64_t> document,    \
+                          cuvs::neighbors::device_osq_dataset_view<DataT, int64_t> query,       \
                           raft::host_matrix_view<uint32_t, int64_t, raft::row_major> knn_graph) \
   {                                                                                             \
-    sort_knn_graph_bbq_impl<DataT>(res, metric, document, query, knn_graph);                    \
+    sort_knn_graph_osq_impl<DataT>(res, metric, document, query, knn_graph);                    \
   }
 
-CUVS_DEFINE_CAGRA_GRAPH_SORT_BBQ(float)
-CUVS_DEFINE_CAGRA_GRAPH_SORT_BBQ(half)
-CUVS_DEFINE_CAGRA_GRAPH_SORT_BBQ(int8_t)
-CUVS_DEFINE_CAGRA_GRAPH_SORT_BBQ(uint8_t)
+CUVS_DEFINE_CAGRA_GRAPH_SORT_OSQ(float)
+CUVS_DEFINE_CAGRA_GRAPH_SORT_OSQ(half)
+CUVS_DEFINE_CAGRA_GRAPH_SORT_OSQ(int8_t)
+CUVS_DEFINE_CAGRA_GRAPH_SORT_OSQ(uint8_t)
 
-#undef CUVS_DEFINE_CAGRA_GRAPH_SORT_BBQ
+#undef CUVS_DEFINE_CAGRA_GRAPH_SORT_OSQ
 
 void optimize_device_graph(
   raft::resources const& res,

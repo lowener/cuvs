@@ -6,7 +6,7 @@
 #pragma once
 
 #include <cuvs/core/bitset.hpp>
-#include <cuvs/core/dataset/bbq.hpp>
+#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/core/export.hpp>
 #include <cuvs/distance/distance.hpp>
 #include <cuvs/neighbors/brute_force.hpp>
@@ -987,9 +987,9 @@ template <typename T, typename IdxT = uint32_t, typename CodebookT = half>
 using device_pq_index =
   index<T, IdxT, cuvs::neighbors::device_vpq_dataset_view<CodebookT, int64_t>>;
 
-/** CAGRA index with a device-resident BBQ-quantized dataset. */
+/** CAGRA index with a device-resident OSQ-quantized dataset. */
 template <typename T, typename IdxT = uint32_t>
-using device_bbq_index = index<T, IdxT, cuvs::neighbors::device_bbq_dataset_view<T, int64_t>>;
+using device_osq_index = index<T, IdxT, cuvs::neighbors::device_osq_dataset_view<T, int64_t>>;
 
 /** Index type returned by `cagra::build(res, params, dataset_view)`. */
 template <typename DatasetViewT>
@@ -1250,7 +1250,7 @@ auto build(raft::resources const& res,
   -> cuvs::neighbors::cagra::host_standard_index<uint8_t, uint32_t>;
 
 /**
- * @brief Build from a device BBQ-quantized dataset view, optionally against a second, wider
+ * @brief Build from a device OSQ-quantized dataset view, optionally against a second, wider
  * encoding of the same rows.
  *
  * The kNN graph is built from the quantized codes alone, so the uncompressed vectors are never
@@ -1266,47 +1266,47 @@ auto build(raft::resources const& res,
  * or InnerProduct and must match the metric the quantizer corrections were generated for.
  *
  * The returned index refers to @p dataset when `params.attach_dataset_on_build` is set, and cannot
- * be searched: CAGRA has no BBQ search kernels. Call the type-changing `update_dataset` with an
+ * be searched: CAGRA has no OSQ search kernels. Call the type-changing `update_dataset` with an
  * uncompressed device-padded dataset to search the resulting graph.
  *
  * @param[in] res raft resources
  * @param[in] params CAGRA index build parameters
- * @param[in] dataset device BBQ dataset view read on the document side [n_rows, dim]
- * @param[in] dataset_query optional device BBQ dataset view read on the query side [n_rows, dim]
- * @return built `device_bbq_index<float, uint32_t>`
+ * @param[in] dataset device OSQ dataset view read on the document side [n_rows, dim]
+ * @param[in] dataset_query optional device OSQ dataset view read on the query side [n_rows, dim]
+ * @return built `device_osq_index<float, uint32_t>`
  */
 auto build(raft::resources const& res,
            const cuvs::neighbors::cagra::index_params& params,
-           cuvs::neighbors::device_bbq_dataset_view<float, int64_t> dataset,
-           std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> dataset_query =
-             std::nullopt) -> cuvs::neighbors::cagra::device_bbq_index<float, uint32_t>;
+           cuvs::neighbors::device_osq_dataset_view<float, int64_t> dataset,
+           std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> dataset_query =
+             std::nullopt) -> cuvs::neighbors::cagra::device_osq_index<float, uint32_t>;
 
 /** @copydoc build(raft::resources const& res, const cuvs::neighbors::cagra::index_params& params,
- * cuvs::neighbors::device_bbq_dataset_view<float, int64_t> dataset,
- * std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> dataset_query) */
+ * cuvs::neighbors::device_osq_dataset_view<float, int64_t> dataset,
+ * std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> dataset_query) */
 auto build(raft::resources const& res,
            const cuvs::neighbors::cagra::index_params& params,
-           cuvs::neighbors::device_bbq_dataset_view<half, int64_t> dataset,
-           std::optional<cuvs::neighbors::device_bbq_dataset_view<half, int64_t>> dataset_query =
-             std::nullopt) -> cuvs::neighbors::cagra::device_bbq_index<half, uint32_t>;
+           cuvs::neighbors::device_osq_dataset_view<half, int64_t> dataset,
+           std::optional<cuvs::neighbors::device_osq_dataset_view<half, int64_t>> dataset_query =
+             std::nullopt) -> cuvs::neighbors::cagra::device_osq_index<half, uint32_t>;
 
 /** @copydoc build(raft::resources const& res, const cuvs::neighbors::cagra::index_params& params,
- * cuvs::neighbors::device_bbq_dataset_view<float, int64_t> dataset,
- * std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> dataset_query) */
+ * cuvs::neighbors::device_osq_dataset_view<float, int64_t> dataset,
+ * std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> dataset_query) */
 auto build(raft::resources const& res,
            const cuvs::neighbors::cagra::index_params& params,
-           cuvs::neighbors::device_bbq_dataset_view<int8_t, int64_t> dataset,
-           std::optional<cuvs::neighbors::device_bbq_dataset_view<int8_t, int64_t>> dataset_query =
-             std::nullopt) -> cuvs::neighbors::cagra::device_bbq_index<int8_t, uint32_t>;
+           cuvs::neighbors::device_osq_dataset_view<int8_t, int64_t> dataset,
+           std::optional<cuvs::neighbors::device_osq_dataset_view<int8_t, int64_t>> dataset_query =
+             std::nullopt) -> cuvs::neighbors::cagra::device_osq_index<int8_t, uint32_t>;
 
 /** @copydoc build(raft::resources const& res, const cuvs::neighbors::cagra::index_params& params,
- * cuvs::neighbors::device_bbq_dataset_view<float, int64_t> dataset,
- * std::optional<cuvs::neighbors::device_bbq_dataset_view<float, int64_t>> dataset_query) */
+ * cuvs::neighbors::device_osq_dataset_view<float, int64_t> dataset,
+ * std::optional<cuvs::neighbors::device_osq_dataset_view<float, int64_t>> dataset_query) */
 auto build(raft::resources const& res,
            const cuvs::neighbors::cagra::index_params& params,
-           cuvs::neighbors::device_bbq_dataset_view<uint8_t, int64_t> dataset,
-           std::optional<cuvs::neighbors::device_bbq_dataset_view<uint8_t, int64_t>> dataset_query =
-             std::nullopt) -> cuvs::neighbors::cagra::device_bbq_index<uint8_t, uint32_t>;
+           cuvs::neighbors::device_osq_dataset_view<uint8_t, int64_t> dataset,
+           std::optional<cuvs::neighbors::device_osq_dataset_view<uint8_t, int64_t>> dataset_query =
+             std::nullopt) -> cuvs::neighbors::cagra::device_osq_index<uint8_t, uint32_t>;
 
 /**
  * @}
@@ -2833,74 +2833,74 @@ void deserialize(raft::resources const& handle,
                  std::istream& is,
                  cuvs::neighbors::cagra::device_pq_index<uint8_t>* index);
 
-/* device_bbq_index graph-only overloads (CAGRA + BBQ).
+/* device_osq_index graph-only overloads (CAGRA + OSQ).
  *
- * These overloads persist the graph and index metadata, but not the attached BBQ dataset
+ * These overloads persist the graph and index metadata, but not the attached OSQ dataset
  * Attach a compatible dataset with `update_dataset` after deserialization before searching.
  */
 void serialize(raft::resources const& handle,
                const std::string& filename,
-               const cuvs::neighbors::cagra::device_bbq_index<float>& index);
+               const cuvs::neighbors::cagra::device_osq_index<float>& index);
 
 void deserialize(raft::resources const& handle,
                  const std::string& filename,
-                 cuvs::neighbors::cagra::device_bbq_index<float>* index);
+                 cuvs::neighbors::cagra::device_osq_index<float>* index);
 
 void serialize(raft::resources const& handle,
                std::ostream& os,
-               const cuvs::neighbors::cagra::device_bbq_index<float>& index);
+               const cuvs::neighbors::cagra::device_osq_index<float>& index);
 
 void deserialize(raft::resources const& handle,
                  std::istream& is,
-                 cuvs::neighbors::cagra::device_bbq_index<float>* index);
+                 cuvs::neighbors::cagra::device_osq_index<float>* index);
 
 void serialize(raft::resources const& handle,
                const std::string& filename,
-               const cuvs::neighbors::cagra::device_bbq_index<half>& index);
+               const cuvs::neighbors::cagra::device_osq_index<half>& index);
 
 void deserialize(raft::resources const& handle,
                  const std::string& filename,
-                 cuvs::neighbors::cagra::device_bbq_index<half>* index);
+                 cuvs::neighbors::cagra::device_osq_index<half>* index);
 
 void serialize(raft::resources const& handle,
                std::ostream& os,
-               const cuvs::neighbors::cagra::device_bbq_index<half>& index);
+               const cuvs::neighbors::cagra::device_osq_index<half>& index);
 
 void deserialize(raft::resources const& handle,
                  std::istream& is,
-                 cuvs::neighbors::cagra::device_bbq_index<half>* index);
+                 cuvs::neighbors::cagra::device_osq_index<half>* index);
 
 void serialize(raft::resources const& handle,
                const std::string& filename,
-               const cuvs::neighbors::cagra::device_bbq_index<int8_t>& index);
+               const cuvs::neighbors::cagra::device_osq_index<int8_t>& index);
 
 void deserialize(raft::resources const& handle,
                  const std::string& filename,
-                 cuvs::neighbors::cagra::device_bbq_index<int8_t>* index);
+                 cuvs::neighbors::cagra::device_osq_index<int8_t>* index);
 
 void serialize(raft::resources const& handle,
                std::ostream& os,
-               const cuvs::neighbors::cagra::device_bbq_index<int8_t>& index);
+               const cuvs::neighbors::cagra::device_osq_index<int8_t>& index);
 
 void deserialize(raft::resources const& handle,
                  std::istream& is,
-                 cuvs::neighbors::cagra::device_bbq_index<int8_t>* index);
+                 cuvs::neighbors::cagra::device_osq_index<int8_t>* index);
 
 void serialize(raft::resources const& handle,
                const std::string& filename,
-               const cuvs::neighbors::cagra::device_bbq_index<uint8_t>& index);
+               const cuvs::neighbors::cagra::device_osq_index<uint8_t>& index);
 
 void deserialize(raft::resources const& handle,
                  const std::string& filename,
-                 cuvs::neighbors::cagra::device_bbq_index<uint8_t>* index);
+                 cuvs::neighbors::cagra::device_osq_index<uint8_t>* index);
 
 void serialize(raft::resources const& handle,
                std::ostream& os,
-               const cuvs::neighbors::cagra::device_bbq_index<uint8_t>& index);
+               const cuvs::neighbors::cagra::device_osq_index<uint8_t>& index);
 
 void deserialize(raft::resources const& handle,
                  std::istream& is,
-                 cuvs::neighbors::cagra::device_bbq_index<uint8_t>* index);
+                 cuvs::neighbors::cagra::device_osq_index<uint8_t>* index);
 
 /** @copydoc serialize */
 void serialize(raft::resources const& handle,
@@ -5141,44 +5141,44 @@ auto update_dataset(raft::resources const& res,
   -> index<uint8_t, uint32_t, device_vpq_dataset_view<half, int64_t>>;
 
 auto update_dataset(raft::resources const& res,
-                    index<float, uint32_t, device_bbq_dataset_view<float, int64_t>>&& cagra_index,
+                    index<float, uint32_t, device_osq_dataset_view<float, int64_t>>&& cagra_index,
                     device_padded_dataset_view<float, int64_t> dataset)
   -> index<float, uint32_t, device_padded_dataset_view<float, int64_t>>;
 
 auto update_dataset(raft::resources const& res,
-                    index<half, uint32_t, device_bbq_dataset_view<half, int64_t>>&& cagra_index,
+                    index<half, uint32_t, device_osq_dataset_view<half, int64_t>>&& cagra_index,
                     device_padded_dataset_view<half, int64_t> dataset)
   -> index<half, uint32_t, device_padded_dataset_view<half, int64_t>>;
 
 auto update_dataset(raft::resources const& res,
-                    index<int8_t, uint32_t, device_bbq_dataset_view<int8_t, int64_t>>&& cagra_index,
+                    index<int8_t, uint32_t, device_osq_dataset_view<int8_t, int64_t>>&& cagra_index,
                     device_padded_dataset_view<int8_t, int64_t> dataset)
   -> index<int8_t, uint32_t, device_padded_dataset_view<int8_t, int64_t>>;
 
 auto update_dataset(
   raft::resources const& res,
-  index<uint8_t, uint32_t, device_bbq_dataset_view<uint8_t, int64_t>>&& cagra_index,
+  index<uint8_t, uint32_t, device_osq_dataset_view<uint8_t, int64_t>>&& cagra_index,
   device_padded_dataset_view<uint8_t, int64_t> dataset)
   -> index<uint8_t, uint32_t, device_padded_dataset_view<uint8_t, int64_t>>;
 
 auto update_dataset(raft::resources const& res,
-                    index<float, uint32_t, device_bbq_dataset_view<float, int64_t>>&& cagra_index,
+                    index<float, uint32_t, device_osq_dataset_view<float, int64_t>>&& cagra_index,
                     device_vpq_dataset_view<half, int64_t> dataset)
   -> index<float, uint32_t, device_vpq_dataset_view<half, int64_t>>;
 
 auto update_dataset(raft::resources const& res,
-                    index<half, uint32_t, device_bbq_dataset_view<half, int64_t>>&& cagra_index,
+                    index<half, uint32_t, device_osq_dataset_view<half, int64_t>>&& cagra_index,
                     device_vpq_dataset_view<half, int64_t> dataset)
   -> index<half, uint32_t, device_vpq_dataset_view<half, int64_t>>;
 
 auto update_dataset(raft::resources const& res,
-                    index<int8_t, uint32_t, device_bbq_dataset_view<int8_t, int64_t>>&& cagra_index,
+                    index<int8_t, uint32_t, device_osq_dataset_view<int8_t, int64_t>>&& cagra_index,
                     device_vpq_dataset_view<half, int64_t> dataset)
   -> index<int8_t, uint32_t, device_vpq_dataset_view<half, int64_t>>;
 
 auto update_dataset(
   raft::resources const& res,
-  index<uint8_t, uint32_t, device_bbq_dataset_view<uint8_t, int64_t>>&& cagra_index,
+  index<uint8_t, uint32_t, device_osq_dataset_view<uint8_t, int64_t>>&& cagra_index,
   device_vpq_dataset_view<half, int64_t> dataset)
   -> index<uint8_t, uint32_t, device_vpq_dataset_view<half, int64_t>>;
 
