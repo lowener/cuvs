@@ -5,8 +5,8 @@
 
 #pragma once
 
-#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/distance/distance.hpp>
+#include <cuvs/preprocessing/quantize/osq.hpp>
 
 #include <raft/core/device_mdarray.hpp>
 #include <raft/core/device_mdspan.hpp>
@@ -459,13 +459,13 @@ inline void build(raft::resources const& res,
  * Allocates an uninitialized OSQ dataset of @p n_rows rows of @p dim components, encoded in
  * the layout of @p params for its metric.
  */
-inline auto make_dataset(raft::resources const& res,
-                         const cuvs::preprocessing::quantize::osq::params& params,
-                         int64_t n_rows,
-                         uint32_t dim) -> cuvs::device_osq_dataset<float, int64_t>
+inline auto allocate_dataset(raft::resources const& res,
+                             const cuvs::preprocessing::quantize::osq::params& params,
+                             int64_t n_rows,
+                             uint32_t dim) -> device_osq_dataset<float, int64_t>
 {
   RAFT_EXPECTS(n_rows >= 0 && dim > 0, "an OSQ dataset needs a non-negative row count and a dim");
-  using data_type = typename cuvs::device_osq_dataset<float, int64_t>::data_type;
+  using data_type = typename device_osq_dataset<float, int64_t>::data_type;
   data_type data{raft::make_device_matrix<uint8_t, int64_t>(
                    res, n_rows, get_encoded_row_length(dim, params.layout)),
                  raft::make_device_vector<float, int64_t>(res, n_rows),
@@ -475,7 +475,7 @@ inline auto make_dataset(raft::resources const& res,
                  raft::make_device_vector<float, int64_t>(res, n_rows),
                  raft::make_device_vector<float, int64_t>(res, n_rows),
                  raft::make_device_vector<float, int64_t>(res, n_rows)};
-  return cuvs::device_osq_dataset<float, int64_t>{
+  return device_osq_dataset<float, int64_t>{
     std::move(data), quantizer<float>{res, dim, params.layout, params.metric}};
 }
 
@@ -508,7 +508,7 @@ void check_encoding_shape(const EncodingT& encoding,
 inline void transform(raft::resources const& res,
                       const cuvs::preprocessing::quantize::osq::params& params,
                       raft::device_matrix_view<const float, int64_t, raft::row_major> dataset,
-                      cuvs::device_osq_dataset<float, int64_t>::view_type out)
+                      device_osq_dataset_view<float, int64_t> out)
 {
   constexpr int64_t kMaxQuantizeRows =
     kQuantizeBlockSize * int64_t{std::numeric_limits<int32_t>::max()} / raft::WarpSize;

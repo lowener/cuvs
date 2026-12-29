@@ -25,9 +25,9 @@
 #include <cuvs/core/bitmap.hpp>
 #include <cuvs/core/bitset.hpp>
 #include <cuvs/core/dataset/dense.hpp>
-#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/core/dataset/vpq.hpp>
 #include <cuvs/core/export.hpp>
+#include <cuvs/preprocessing/quantize/osq.hpp>
 #include <raft/core/detail/macros.hpp>
 
 #include <cuda_fp16.h>
@@ -322,7 +322,7 @@ template <typename T, typename IdxT, typename MathT = T>
 using device_vpq_dataset = cuvs::device_vpq_dataset<T, IdxT, MathT>;
 template <typename T, typename IdxT, typename MathT = T>
 using host_vpq_dataset = cuvs::host_vpq_dataset<T, IdxT, MathT>;
-using cuvs::device_osq_dataset;
+using cuvs::preprocessing::quantize::osq::device_osq_dataset;
 
 /* The read-only views are the const views of the owning types. */
 template <typename T, typename IdxT>
@@ -424,7 +424,7 @@ struct dataset_view_kind_of<DatasetT<DataT, IdxT, vpq_spec<MathT, BookPolicy, Co
 };
 
 template <template <typename, typename, typename> class DatasetT, typename DataT, typename IdxT>
-struct dataset_view_kind_of<DatasetT<DataT, IdxT, osq_spec>> {
+struct dataset_view_kind_of<DatasetT<DataT, IdxT, preprocessing::quantize::osq::osq_spec>> {
   static constexpr dataset_view_kind value = dataset_view_kind::osq;
 };
 

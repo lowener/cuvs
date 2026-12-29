@@ -7,8 +7,8 @@
 #include "../../src/preprocessing/quantize/detail/osq_cpu_quantize.hpp"
 #include "ann_cagra.cuh"
 
-#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/neighbors/cagra.hpp>
+#include <cuvs/preprocessing/quantize/osq.hpp>
 
 #include <raft/core/host_mdarray.hpp>
 #include <raft/core/resource/cuda_stream.hpp>

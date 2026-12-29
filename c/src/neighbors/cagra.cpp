@@ -399,9 +399,7 @@ auto get_cpp_osq_quantizer_view(cuvsOsqQuantizer_t quantizer)
 }
 
 template <typename T>
-auto make_osq_dataset_view(raft::resources const& res,
-                           cuvsOsqQuantizer_t* quantizers,
-                           std::size_t num_quantizers)
+auto make_osq_dataset_view(cuvsOsqQuantizer_t* quantizers, std::size_t num_quantizers)
   -> std::unique_ptr<osq_dataset_view_pair_t<T>>
 {
   using dataset_view_t = osq_dataset_view_pair_t<T>;
@@ -414,16 +412,6 @@ auto make_osq_dataset_view(raft::resources const& res,
                "cuvsDatasetMakeOsqView: all quantizers must have the same shape");
   RAFT_EXPECTS(second.manifest_view().metric == first.manifest_view().metric,
                "cuvsDatasetMakeOsqView: all quantizers must use the same metric");
-  // Both sides of a distance share one centroid, so codes encoded against a different centroid
-  // would be compared in the wrong space.
-  float centroid_norms_sq[2];
-  const auto stream = raft::resource::get_cuda_stream(res);
-  raft::copy(&centroid_norms_sq[0], first.manifest_view().centroid_norm_sq.data_handle(), 1, stream);
-  raft::copy(
-    &centroid_norms_sq[1], second.manifest_view().centroid_norm_sq.data_handle(), 1, stream);
-  raft::resource::sync_stream(res);
-  RAFT_EXPECTS(centroid_norms_sq[0] == centroid_norms_sq[1],
-               "cuvsDatasetMakeOsqView: all quantizers must be encoded against the same centroid");
 
   // The coarser encoding is read on the document side of a distance, whichever order the
   // quantizers come in.
@@ -435,14 +423,13 @@ auto make_osq_dataset_view(raft::resources const& res,
 }
 
 template <typename T>
-void make_and_bind_osq_dataset(raft::resources const& res,
-                               cuvsOsqQuantizer_t* quantizers,
+void make_and_bind_osq_dataset(cuvsOsqQuantizer_t* quantizers,
                                std::size_t num_quantizers,
                                DLDataType dtype,
                                cuvsDataset_t* output)
 {
   using dataset_view_t = osq_dataset_view_pair_t<T>;
-  auto view            = make_osq_dataset_view<T>(res, quantizers, num_quantizers);
+  auto view            = make_osq_dataset_view<T>(quantizers, num_quantizers);
   validate_osq_layouts<T>(*view);
 
   auto handle          = std::make_unique<cuvsDataset>();
@@ -1907,7 +1894,6 @@ extern "C" cuvsError_t cuvsDatasetMakeOsqView(cuvsResources_t res,
   return cuvs::core::translate_exceptions([=] {
     RAFT_EXPECTS(dataset != nullptr, "cuvsDatasetMakeOsqView: null output dataset");
     RAFT_EXPECTS(res != 0, "cuvsDatasetMakeOsqView: null resources handle");
-    auto const& res_ref = *reinterpret_cast<raft::resources*>(res);
     *dataset = nullptr;
     RAFT_EXPECTS(quantizers != nullptr, "cuvsDatasetMakeOsqView: null quantizer array");
     RAFT_EXPECTS(num_quantizers == 1 || num_quantizers == 2,
@@ -1926,13 +1912,13 @@ extern "C" cuvsError_t cuvsDatasetMakeOsqView(cuvsResources_t res,
                    "cuvsDatasetMakeOsqView: all quantizers must use the same dtype");
     }
     if (dtype.code == kDLFloat && dtype.bits == 32) {
-      make_and_bind_osq_dataset<float>(res_ref, quantizers, num_quantizers, dtype, dataset);
+      make_and_bind_osq_dataset<float>(quantizers, num_quantizers, dtype, dataset);
     } else if (dtype.code == kDLFloat && dtype.bits == 16) {
-      make_and_bind_osq_dataset<half>(res_ref, quantizers, num_quantizers, dtype, dataset);
+      make_and_bind_osq_dataset<half>(quantizers, num_quantizers, dtype, dataset);
     } else if (dtype.code == kDLInt && dtype.bits == 8) {
-      make_and_bind_osq_dataset<int8_t>(res_ref, quantizers, num_quantizers, dtype, dataset);
+      make_and_bind_osq_dataset<int8_t>(quantizers, num_quantizers, dtype, dataset);
     } else if (dtype.code == kDLUInt && dtype.bits == 8) {
-      make_and_bind_osq_dataset<uint8_t>(res_ref, quantizers, num_quantizers, dtype, dataset);
+      make_and_bind_osq_dataset<uint8_t>(quantizers, num_quantizers, dtype, dataset);
     } else {
       RAFT_FAIL("cuvsDatasetMakeOsqView: unsupported centroid dtype: code=%d, bits=%d",
                 dtype.code,

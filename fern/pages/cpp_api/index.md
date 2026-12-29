@@ -16,7 +16,6 @@ These pages are generated from the documented public headers in the cuVS source 
 - [Common Types](/api-reference/cpp-api-common-types)
 - [Dense](/api-reference/cpp-api-core-dataset-dense)
 - [Empty](/api-reference/cpp-api-core-dataset-empty)
-- [OSQ](/api-reference/cpp-api-core-dataset-osq)
 - [Rabitq](/api-reference/cpp-api-core-dataset-rabitq)
 - [Roaring Allowlist](/api-reference/cpp-api-core-roaring-allowlist)
 - [Sparse](/api-reference/cpp-api-core-dataset-sparse)

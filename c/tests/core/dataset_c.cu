@@ -330,7 +330,7 @@ TEST(DatasetC, MakeOsqView)
 
   ASSERT_EQ(cuvsDatasetDestroy(asymmetric_dataset), CUVS_SUCCESS);
 
-  cuvsOsqQuantizer_t quantizer_other_centroid;
+  cuvsOsqQuantizer_t quantizer_other_metric;
   ASSERT_EQ(cuvsOsqQuantizerCreateView(&codes_4t_tensor,
                                        &lower_tensor,
                                        &upper_tensor,
@@ -341,18 +341,18 @@ TEST(DatasetC, MakeOsqView)
                                        &sum_delta_tensor,
                                        &row_norm_tensor,
                                        CUVS_OSQ_CODE_LAYOUT_TRANSPOSED_4B,
-                                       L2Expanded,
-                                       1.5f,
-                                       &quantizer_other_centroid),
+                                       InnerProduct,
+                                       0.0f,
+                                       &quantizer_other_metric),
             CUVS_SUCCESS);
 
-  cuvsOsqQuantizer_t mismatched_quantizers[] = {quantizer, quantizer_other_centroid};
+  cuvsOsqQuantizer_t mismatched_quantizers[] = {quantizer, quantizer_other_metric};
   cuvsDataset_t mismatched_dataset           = nullptr;
   EXPECT_EQ(cuvsDatasetMakeOsqView(res, mismatched_quantizers, 2, &mismatched_dataset),
             CUVS_ERROR);
   EXPECT_EQ(mismatched_dataset, nullptr);
 
-  ASSERT_EQ(cuvsOsqQuantizerDestroy(quantizer_other_centroid), CUVS_SUCCESS);
+  ASSERT_EQ(cuvsOsqQuantizerDestroy(quantizer_other_metric), CUVS_SUCCESS);
   ASSERT_EQ(cuvsOsqQuantizerDestroy(quantizer_4t), CUVS_SUCCESS);
   ASSERT_EQ(cuvsOsqQuantizerDestroy(quantizer), CUVS_SUCCESS);
   ASSERT_EQ(cuvsResourcesDestroy(res), CUVS_SUCCESS);

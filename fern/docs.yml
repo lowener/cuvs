@@ -368,8 +368,6 @@ navigation:
             path: "./pages/cpp_api/cpp-api-core-dataset-dense.md"
           - page: "Core Dataset Empty"
             path: "./pages/cpp_api/cpp-api-core-dataset-empty.md"
-          - page: "Core Dataset OSQ"
-            path: "./pages/cpp_api/cpp-api-core-dataset-osq.md"
           - page: "Core Dataset RaBitQ"
             path: "./pages/cpp_api/cpp-api-core-dataset-rabitq.md"
           - page: "Core Roaring Allowlist"

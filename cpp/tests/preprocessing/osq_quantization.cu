@@ -5,7 +5,7 @@
 
 #include "../../src/preprocessing/quantize/detail/osq_cpu_quantize.hpp"
 #include "../test_utils.cuh"
-#include <cuvs/core/dataset/osq.hpp>
+#include <cuvs/preprocessing/quantize/osq.hpp>
 #include <raft/core/resource/cuda_stream.hpp>
 #include <raft/random/rng.cuh>
 #include <raft/util/cudart_utils.hpp>
@@ -22,7 +22,7 @@
 namespace cuvs::preprocessing::quantize::osq {
 
 /** The encoded rows, as a read-only OSQ dataset view holds them. */
-using encoding_view_t = cuvs::device_osq_dataset<float, int64_t>::const_view_type::data_view_type;
+using encoding_view_t = device_osq_dataset_const_view<float, int64_t>::data_view_type;
 
 struct OsqQuantizationInputs {
   int64_t rows;
@@ -172,30 +172,24 @@ class OsqQuantizationTest : public ::testing::TestWithParam<OsqQuantizationInput
 
  protected:
   // Test against host reference quantizer, field by field: the document dataset and, for an
-  // asymmetric pair, the query dataset encoded against the same centroid.
+  // asymmetric pair, the query dataset encoded from the same rows.
   void testOsqQuantization()
   {
     auto dataset = raft::make_device_matrix_view<const float, int64_t, raft::row_major>(
       input_.data(), rows_, cols_);
 
     const params document_params{params_.doc_layout, params_.metric};
-    auto document =
-      make_device_osq_dataset(handle, document_params, rows_, static_cast<uint32_t>(cols_));
-    build(handle, dataset, document.manifest_view());
-    transform(handle, document_params, dataset, document.view());
+    auto document = make_device_osq_dataset(handle, document_params, dataset);
     checkDataset(params_.doc_layout, document);
 
     if (params_.query_layout != params_.doc_layout) {
       const params query_params{params_.query_layout, params_.metric};
-      auto query =
-        make_device_osq_dataset(handle, query_params, rows_, static_cast<uint32_t>(cols_));
-      copy_centroid(handle, document.const_manifest_view(), query.manifest_view());
-      transform(handle, query_params, dataset, query.view());
+      auto query = make_device_osq_dataset(handle, query_params, dataset);
       checkDataset(params_.query_layout, query);
     }
   }
 
-  void checkDataset(osq_code_layout layout, const cuvs::device_osq_dataset<float, int64_t>& encoded)
+  void checkDataset(osq_code_layout layout, const device_osq_dataset<float, int64_t>& encoded)
   {
     ASSERT_EQ(encoded.n_rows(), rows_);
     ASSERT_EQ(encoded.dim(), cols_);
@@ -397,7 +391,7 @@ TEST(OsqQuantization, ReconstructsRowsWithinErrorBudget)
   std::vector<std::vector<uint8_t>> codes;
   for (const auto& [layout, budget] : budgets) {
     const params p{layout, kMetric};
-    auto encoded = make_device_osq_dataset(res, p, kRows, quantizer.dim());
+    auto encoded = allocate_device_osq_dataset(res, p, kRows, quantizer.dim());
     copy_centroid(res, std::as_const(quantizer).view(), encoded.manifest_view());
     transform(res, p, view, encoded.view());
     const auto q = encoded.data_const_view();

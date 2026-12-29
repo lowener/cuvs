@@ -4,7 +4,7 @@
  */
 
 #include "detail/osq_quantizer.cuh"
-#include <cuvs/core/dataset/osq.hpp>
+#include <cuvs/preprocessing/quantize/osq.hpp>
 
 #include <raft/core/device_mdarray.hpp>
 #include <raft/core/device_mdspan.hpp>
@@ -43,6 +43,26 @@ void resolve_dequant_factors(
 }
 }  // namespace helpers
 
+device_osq_dataset<float, int64_t> make_device_osq_dataset(
+  raft::resources const& res,
+  const params params,
+  raft::device_matrix_view<const float, int64_t> dense_dataset)
+{
+  auto dataset = detail::allocate_dataset(
+    res, params, dense_dataset.extent(0), static_cast<uint32_t>(dense_dataset.extent(1)));
+  detail::build(res, dense_dataset, dataset.manifest_view());
+  detail::transform(res, params, dense_dataset, dataset.view());
+  return dataset;
+}
+
+device_osq_dataset<float, int64_t> allocate_device_osq_dataset(raft::resources const& res,
+                                                               const params params,
+                                                               int64_t n_rows,
+                                                               uint32_t dim)
+{
+  return detail::allocate_dataset(res, params, n_rows, dim);
+}
+
 void build(raft::resources const& res,
            raft::device_matrix_view<const float, int64_t> dense_dataset,
            quantizer_view<float> quantizer)
@@ -50,18 +70,10 @@ void build(raft::resources const& res,
   detail::build(res, dense_dataset, quantizer);
 }
 
-cuvs::device_osq_dataset<float, int64_t> make_device_osq_dataset(raft::resources const& res,
-                                                                 const params params,
-                                                                 int64_t n_rows,
-                                                                 uint32_t dim)
-{
-  return detail::make_dataset(res, params, n_rows, dim);
-}
-
 void transform(raft::resources const& res,
                const params params,
                raft::device_matrix_view<const float, int64_t> dense_dataset,
-               cuvs::device_osq_dataset<float, int64_t>::view_type out)
+               device_osq_dataset_view<float, int64_t> out)
 {
   detail::transform(res, params, dense_dataset, out);
 }

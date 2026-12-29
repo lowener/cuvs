@@ -5,9 +5,9 @@
 
 #pragma once
 
-#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/distance/distance.hpp>
 #include <cuvs/neighbors/common.hpp>
+#include <cuvs/preprocessing/quantize/osq.hpp>
 
 #include <raft/core/device_mdspan.hpp>
 #include <raft/core/error.hpp>

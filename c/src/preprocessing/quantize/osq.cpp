@@ -4,7 +4,7 @@
  */
 
 #include <cuvs/preprocessing/quantize/osq.h>
-#include <cuvs/core/dataset/osq.hpp>
+#include <cuvs/preprocessing/quantize/osq.hpp>
 
 #include "../../core/exceptions.hpp"
 #include "../../core/interop.hpp"
@@ -29,7 +29,8 @@ namespace {
  * dataset; `cuvsDatasetMakeOsqView` pairs two of them for an asymmetric distance.
  */
 template <typename T>
-using quantizer_view_handle_t = typename cuvs::device_osq_dataset<T, int64_t>::const_view_type;
+using quantizer_view_handle_t =
+  cuvs::preprocessing::quantize::osq::device_osq_dataset_const_view<T, int64_t>;
 
 template <typename T>
 void destroy_quantizer_view(void* ptr)
@@ -351,7 +352,7 @@ extern "C" cuvsError_t cuvsOsqQuantizerTransform(cuvsResources_t res,
                                                  cuvsDataset_t* osq_dataset)
 {
   return cuvs::core::translate_exceptions([=] {
-    using dataset_t = cuvs::device_osq_dataset<float, int64_t>;
+    using dataset_t = cuvs::preprocessing::quantize::osq::device_osq_dataset<float, int64_t>;
     RAFT_EXPECTS(osq_dataset != nullptr, "cuvsOsqQuantizerTransform: null output");
     *osq_dataset = nullptr;
     RAFT_EXPECTS(params != nullptr, "cuvsOsqQuantizerTransform: null params");
@@ -360,8 +361,8 @@ extern "C" cuvsError_t cuvsOsqQuantizerTransform(cuvsResources_t res,
     const auto cpp_params    = to_cpp_params(*params);
     const auto cpp_quantizer = get_cpp_centroid_view(quantizer);
     const auto cpp_dataset   = float_dataset_from_dlpack(dataset, "cuvsOsqQuantizerTransform");
-    auto encoded =
-      std::make_unique<dataset_t>(cuvs::preprocessing::quantize::osq::make_device_osq_dataset(
+    auto encoded = std::make_unique<dataset_t>(
+      cuvs::preprocessing::quantize::osq::allocate_device_osq_dataset(
         *res_ptr, cpp_params, cpp_dataset.extent(0), cpp_quantizer.dim()));
     const auto manifest = encoded->manifest_view();
     const auto stream   = raft::resource::get_cuda_stream(*res_ptr);

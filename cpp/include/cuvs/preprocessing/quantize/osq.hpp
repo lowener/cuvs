@@ -19,15 +19,6 @@
 #include <type_traits>
 
 namespace CUVS_EXPORT cuvs {
-
-// NOTE: the OSQ dataset is defined in <cuvs/core/dataset/osq.hpp>, which includes this header for
-// the quantizer it holds as its manifest; the declarations below only need to name it.
-template <typename T, typename IdxT, typename SpecT>
-struct dataset;
-template <typename T, typename IdxT, typename SpecT>
-struct dataset_view;
-struct osq_spec;
-
 namespace preprocessing::quantize::osq {
 
 /**
@@ -145,7 +136,7 @@ struct quantizer_view {
  * direction, then applies a random orthogonal rotation before binary coding; OSQ uses per-vector
  * scalar intervals to interpret the compressed residual codes.
  *
- * The quantizer is the manifest of a `cuvs::device_osq_dataset`: it states how the rows of the
+ * The quantizer is the manifest of a `device_osq_dataset`: it states how the rows of the
  * dataset are encoded. Two datasets encoding the same rows in different layouts against the same
  * centroid form the document and query sides of an asymmetric distance.
  *
@@ -207,28 +198,189 @@ struct params {
 };
 
 /**
- * @brief Builds an OSQ quantizer from a dataset: computes the centroid shared by every row, and its
- * squared norm, into @p quantizer.
+ * The data of an OSQ dataset: the rows encoded in the layout of its quantizer.
  *
- * @p quantizer is typically the manifest of an OSQ dataset from `make_device_osq_dataset`.
- * Its dimension has to match the one of @p dense_dataset.
+ * It holds arrays for an owning dataset and spans for a view of it.
+ *
+ * @tparam CodesT the type of the code matrix [n_rows, the encoded row length]
+ * @tparam VectorT the type of the per-row vectors [n_rows]
+ * @tparam SumsT the type of the per-row code sums [n_rows]
+ */
+template <typename CodesT, typename VectorT, typename SumsT>
+struct osq_encoding {
+  /** Encoded rows, `get_encoded_row_length(dim, layout)` bytes per row. */
+  CodesT codes;
+  /** Per-row lower bound of the quantization interval, relative to the centroid. */
+  VectorT lower_intervals;
+  /** Per-row upper bound of the quantization interval, relative to the centroid. */
+  VectorT upper_intervals;
+  /** Per-row correction: ||x - c||^2 for L2 metrics, x.c otherwise. */
+  VectorT additional_corrections;
+  /** Per-row sum of the codes. */
+  SumsT quantized_component_sums;
+  /** Per-row step between consecutive codes: (upper - lower) / (2^bits - 1). */
+  VectorT dequant_delta;
+  /** Per-row dequant_delta * quantized_component_sums. */
+  VectorT dequant_sum_delta;
+  /** Per-row squared norm in the original (un-centered) vector space, ||x||^2. */
+  VectorT row_norm;
+
+  /** The spans over the arrays. */
+  [[nodiscard]] auto view() noexcept
+  {
+    return osq_encoding<typename CodesT::view_type,
+                        typename VectorT::view_type,
+                        typename SumsT::view_type>{codes.view(),
+                                                   lower_intervals.view(),
+                                                   upper_intervals.view(),
+                                                   additional_corrections.view(),
+                                                   quantized_component_sums.view(),
+                                                   dequant_delta.view(),
+                                                   dequant_sum_delta.view(),
+                                                   row_norm.view()};
+  }
+
+  /** The read-only spans over the arrays. */
+  [[nodiscard]] auto view() const noexcept
+  {
+    return osq_encoding<typename CodesT::const_view_type,
+                        typename VectorT::const_view_type,
+                        typename SumsT::const_view_type>{codes.view(),
+                                                         lower_intervals.view(),
+                                                         upper_intervals.view(),
+                                                         additional_corrections.view(),
+                                                         quantized_component_sums.view(),
+                                                         dequant_delta.view(),
+                                                         dequant_sum_delta.view(),
+                                                         row_norm.view()};
+  }
+};
+
+/**
+ * @brief OSQ dataset specification: device-side, as the kernels read the codes in the device
+ * memory, with `float` per-row terms, as the kernels use.
+ *
+ * The manifest is the OSQ quantizer that produced the codes (the centroid is stored in the value
+ * type of the dataset), so the logical dimension never has to be guessed from the padded byte
+ * width of the encoded rows: the quantizer knows it.
+ */
+struct osq_spec {
+  using code_type   = uint8_t;
+  using math_type   = float;
+  using sum_type    = int32_t;
+  using codes_type  = raft::device_matrix<code_type, int64_t>;
+  using vector_type = raft::device_vector<math_type, int64_t>;
+  using sums_type   = raft::device_vector<sum_type, int64_t>;
+
+  using data_type            = osq_encoding<codes_type, vector_type, sums_type>;
+  using data_view_type       = osq_encoding<typename codes_type::view_type,
+                                            typename vector_type::view_type,
+                                            typename sums_type::view_type>;
+  using const_data_view_type = osq_encoding<typename codes_type::const_view_type,
+                                            typename vector_type::const_view_type,
+                                            typename sums_type::const_view_type>;
+  template <typename T, typename IdxT>
+  struct apply {
+    static constexpr bool is_device_accessible = true;
+    using value_type                           = std::remove_const_t<T>;
+    using index_type                           = std::remove_const_t<IdxT>;
+    using code_type                            = osq_spec::code_type;
+    using math_type                            = osq_spec::math_type;
+    using data_type                            = osq_spec::data_type;
+    using data_view_type                       = osq_spec::data_view_type;
+    using const_data_view_type                 = osq_spec::const_data_view_type;
+
+    using manifest_type            = quantizer<value_type>;
+    using manifest_view_type       = quantizer_view<value_type>;
+    using const_manifest_view_type = quantizer_view<const value_type>;
+
+    [[nodiscard]] static auto get_data_view(data_type& d) noexcept -> data_view_type
+    {
+      return d.view();
+    }
+    [[nodiscard]] static auto get_data_const_view(const data_type& d) noexcept
+      -> const_data_view_type
+    {
+      return d.view();
+    }
+    [[nodiscard]] static auto get_data_const_view(data_view_type d) noexcept -> const_data_view_type
+    {
+      return {raft::make_const_mdspan(d.codes),
+              raft::make_const_mdspan(d.lower_intervals),
+              raft::make_const_mdspan(d.upper_intervals),
+              raft::make_const_mdspan(d.additional_corrections),
+              raft::make_const_mdspan(d.quantized_component_sums),
+              raft::make_const_mdspan(d.dequant_delta),
+              raft::make_const_mdspan(d.dequant_sum_delta),
+              raft::make_const_mdspan(d.row_norm)};
+    }
+
+    [[nodiscard]] static auto get_manifest_view(manifest_type& m) noexcept -> manifest_view_type
+    {
+      return m.view();
+    }
+    [[nodiscard]] static auto get_manifest_const_view(const manifest_type& m) noexcept
+      -> const_manifest_view_type
+    {
+      return m.view();
+    }
+    [[nodiscard]] static auto get_manifest_const_view(manifest_view_type m) noexcept
+      -> const_manifest_view_type
+    {
+      return m;
+    }
+
+    // NOTE: the shape accessors take the data in either form - the storage an owning dataset holds,
+    // or the view a `dataset_view` holds.
+    [[nodiscard]] static constexpr auto get_n_rows(const auto& d) noexcept -> index_type
+    {
+      return static_cast<index_type>(d.codes.extent(0));
+    }
+    // NOTE: the dimension is the quantizer's; the encoded rows only know their byte length.
+    [[nodiscard]] static constexpr auto get_dim(const auto&, const auto& manifest) noexcept
+      -> uint32_t
+    {
+      return manifest.dim();
+    }
+  };
+};
+
+template <typename T, typename IdxT>
+using osq_dataset = cuvs::dataset<T, IdxT, osq_spec>;
+/** OSQ is a device-side dataset: the kernels read the codes in the device memory. */
+template <typename T, typename IdxT>
+using device_osq_dataset = osq_dataset<T, IdxT>;
+template <typename T, typename IdxT>
+using device_osq_dataset_view = typename device_osq_dataset<T, IdxT>::view_type;
+/** The read-only view of a device OSQ dataset, which the indexes built from it take. */
+template <typename T, typename IdxT>
+using device_osq_dataset_const_view = typename device_osq_dataset<T, IdxT>::const_view_type;
+
+/**
+ * @brief Encodes a dataset into a new OSQ dataset: allocates it, builds its quantizer from the
+ * rows of @p dense_dataset, and encodes them in `params.layout`.
+ *
+ * The two sides of an asymmetric distance are two calls on the same rows with different layouts.
+ * Each call computes its own centroid, which may differ between the calls in the last bits.
  *
  * Usage example:
  * @code{.cpp}
  * raft::handle_t handle;
  * cuvs::preprocessing::quantize::osq::params params;
- * auto osq_dataset = cuvs::preprocessing::quantize::osq::make_device_osq_dataset(
- *   handle, params, dense_dataset.extent(0), dense_dataset.extent(1));
- * cuvs::preprocessing::quantize::osq::build(handle, dense_dataset, osq_dataset.manifest_view());
+ * auto osq_dataset =
+ *   cuvs::preprocessing::quantize::osq::make_device_osq_dataset(handle, params, dense_dataset);
  * @endcode
  *
  * @param[in] res raft resource
+ * @param[in] params configuration for OSQ encoding, e.g. layout, metric, lambda, iters
  * @param[in] dense_dataset a row-major matrix view on device
- * @param[out] quantizer a view of the OSQ quantizer to write the centroid into
+ *
+ * @return the encoded OSQ dataset
  */
-void build(raft::resources const& res,
-           raft::device_matrix_view<const float, int64_t> dense_dataset,
-           quantizer_view<float> quantizer);
+device_osq_dataset<float, int64_t> make_device_osq_dataset(
+  raft::resources const& res,
+  const params params,
+  raft::device_matrix_view<const float, int64_t> dense_dataset);
 
 /**
  * @brief Allocates an OSQ dataset of the shape `transform` writes, leaving its contents
@@ -242,7 +394,7 @@ void build(raft::resources const& res,
  * raft::handle_t handle;
  * cuvs::preprocessing::quantize::osq::params params;
  * auto osq_dataset =
- *   cuvs::preprocessing::quantize::osq::make_device_osq_dataset(handle, params, n_rows, dim);
+ *   cuvs::preprocessing::quantize::osq::allocate_device_osq_dataset(handle, params, n_rows, dim);
  * @endcode
  *
  * @param[in] res raft resource
@@ -252,24 +404,48 @@ void build(raft::resources const& res,
  *
  * @return an uninitialized OSQ dataset
  */
-cuvs::dataset<float, int64_t, cuvs::osq_spec> make_device_osq_dataset(raft::resources const& res,
-                                                                      const params params,
-                                                                      int64_t n_rows,
-                                                                      uint32_t dim);
+device_osq_dataset<float, int64_t> allocate_device_osq_dataset(raft::resources const& res,
+                                                               const params params,
+                                                               int64_t n_rows,
+                                                               uint32_t dim);
 
 /**
- * @brief Encodes a dataset into an OSQ dataset, against the centroid in the manifest of the OSQ
- * dataset.
+ * @brief Builds an OSQ quantizer from a dataset: computes the centroid shared by every row, and its
+ * squared norm, into @p quantizer.
  *
- * @p out receives the rows encoded in the layout of its quantizer. The manifest of @p out has to
- * hold the quantizer already, from a previous call to `build`, and its layout and metric have to
- * be the ones of @p params.
+ * The quantizer is typically the manifest of an OSQ dataset from `allocate_device_osq_dataset`.
+ * Its dimension has to match the one of @p dense_dataset.
  *
  * Usage example:
  * @code{.cpp}
  * raft::handle_t handle;
  * cuvs::preprocessing::quantize::osq::params params;
- * auto osq_dataset = cuvs::preprocessing::quantize::osq::make_device_osq_dataset(
+ * auto osq_dataset = cuvs::preprocessing::quantize::osq::allocate_device_osq_dataset(
+ *   handle, params, dense_dataset.extent(0), dense_dataset.extent(1));
+ * cuvs::preprocessing::quantize::osq::build(handle, dense_dataset, osq_dataset.manifest_view());
+ * @endcode
+ *
+ * @param[in] res raft resource
+ * @param[in] dense_dataset a row-major matrix view on device
+ * @param[out] quantizer a view of the OSQ quantizer to write the centroid into
+ */
+void build(raft::resources const& res,
+           raft::device_matrix_view<const float, int64_t> dense_dataset,
+           quantizer_view<float> quantizer);
+
+/**
+ * @brief Encodes a dataset into an OSQ dataset, against the centroid in the manifest of the OSQ
+ * dataset.
+ *
+ * The output receives the rows encoded in the layout of its quantizer. The manifest of @p out has
+ * to hold the quantizer already, from a previous call to `build`, and its layout and metric have
+ * to be the ones of @p params.
+ *
+ * Usage example:
+ * @code{.cpp}
+ * raft::handle_t handle;
+ * cuvs::preprocessing::quantize::osq::params params;
+ * auto osq_dataset = cuvs::preprocessing::quantize::osq::allocate_device_osq_dataset(
  *   handle, params, dense_dataset.extent(0), dense_dataset.extent(1));
  * cuvs::preprocessing::quantize::osq::build(handle, dense_dataset, osq_dataset.manifest_view());
  * cuvs::preprocessing::quantize::osq::transform(handle, params, dense_dataset, osq_dataset.view());
@@ -279,12 +455,12 @@ cuvs::dataset<float, int64_t, cuvs::osq_spec> make_device_osq_dataset(raft::reso
  * @param[in] params configuration for OSQ encoding, e.g. layout, metric, lambda, iters
  * @param[in] dense_dataset a row-major matrix view on device
  * @param[inout] out a view of the OSQ dataset whose manifest holds the quantizer, to write the
- * encoding into; a `cuvs::device_osq_dataset<float, int64_t>::view_type`
+ * encoding into
  */
 void transform(raft::resources const& res,
                const params params,
                raft::device_matrix_view<const float, int64_t> dense_dataset,
-               cuvs::dataset_view<float, int64_t, cuvs::osq_spec> out);
+               device_osq_dataset_view<float, int64_t> out);
 
 /** @} */  // end of osq group
 

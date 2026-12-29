@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <cuvs/core/dataset/osq.hpp>
 #include <cuvs/distance/distance.hpp>
 #include <cuvs/preprocessing/quantize/osq.hpp>
 
@@ -352,7 +351,7 @@ inline void copy_osq_quantizer_host_to_device(
 inline void copy_osq_encoding_host_to_device(
   raft::resources const& res,
   host_encoding const& host_storage,
-  cuvs::device_osq_dataset<float, int64_t>::data_view_type device)
+  device_osq_dataset<float, int64_t>::data_view_type device)
 {
   RAFT_EXPECTS(device.codes.extent(0) == host_storage.codes.extent(0) &&
                  device.codes.extent(1) == host_storage.codes.extent(1),
@@ -392,12 +391,12 @@ inline void copy_osq_encoding_host_to_device(
 
 /** Creates a device OSQ dataset from a host encoding. */
 inline auto to_device_osq_dataset(raft::resources const& res, host_encoding const& host_storage)
-  -> cuvs::device_osq_dataset<float, int64_t>
+  -> device_osq_dataset<float, int64_t>
 {
   cuvs::preprocessing::quantize::osq::params params;
   params.layout       = host_storage.layout;
   params.metric       = host_storage.metric;
-  auto device_dataset = cuvs::preprocessing::quantize::osq::make_device_osq_dataset(
+  auto device_dataset = cuvs::preprocessing::quantize::osq::allocate_device_osq_dataset(
     res,
     params,
     host_storage.codes.extent(0),
@@ -602,7 +601,7 @@ inline auto quantize_to_device(raft::resources const& res,
                                int64_t n_rows,
                                int64_t dim,
                                cuvs::distance::DistanceType metric,
-                               osq_code_layout layout) -> cuvs::device_osq_dataset<float, int64_t>
+                               osq_code_layout layout) -> device_osq_dataset<float, int64_t>
 {
   const auto encoding = quantize_cached(rows, n_rows, dim, layout, metric);
   auto dataset        = to_device_osq_dataset(res, encoding);
@@ -616,7 +615,7 @@ inline auto quantize_to_device(raft::resources const& res,
                                int64_t n_rows,
                                int64_t dim,
                                cuvs::distance::DistanceType metric,
-                               std::string_view token) -> cuvs::device_osq_dataset<float, int64_t>
+                               std::string_view token) -> device_osq_dataset<float, int64_t>
 {
   return quantize_to_device(res, rows, n_rows, dim, metric, parse_osq_layout_token(token));
 }
